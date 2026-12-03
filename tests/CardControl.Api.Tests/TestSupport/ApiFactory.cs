@@ -36,6 +36,9 @@ public class ApiFactory : WebApplicationFactory<Program>
         _configurationOverrides = configurationOverrides;
     }
 
+    /// <summary>The hosting environment. Development unless a test is about another one.</summary>
+    public string EnvironmentName { get; init; } = "Development";
+
     public TestTokenIssuer Tokens { get; } = new();
 
     public TestJweKeys JweKeys { get; } = new();
@@ -46,7 +49,7 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Development").Quiet();
+        builder.UseEnvironment(EnvironmentName).Quiet();
         builder.ConfigureLogging(logging =>
         {
             logging.AddProvider(Logs);

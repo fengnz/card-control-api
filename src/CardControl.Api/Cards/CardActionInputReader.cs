@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using CardControl.Api.Errors;
 
@@ -6,8 +8,20 @@ namespace CardControl.Api.Cards;
 /// <summary>What the partner sent, checked against the rules in design §2.</summary>
 public sealed record CardActionInput(string InitiatingUser, string CorporateId, string EncryptedPan);
 
-/// <summary>The JSON body of a lock or unlock request. Unknown fields are ignored.</summary>
-public sealed record CardActionRequest(string? CorporateId, string? EncryptedPan);
+/// <summary>
+/// The JSON body of a lock or unlock request. Unknown fields are ignored. The attributes only feed the OpenAPI
+/// document; <see cref="CardActionInputReader"/> does the checking.
+/// </summary>
+public sealed record CardActionRequest(
+    [property: Required]
+    [property: MaxLength(CardActionInputReader.MaxCorporateIdLength)]
+    [property: Description("The corporate the card belongs to, for example CORP-1001. Compared exactly, so it is case-sensitive.")]
+    string? CorporateId,
+    [property: Required]
+    [property: MaxLength(CardActionInputReader.MaxEncryptedPanLength)]
+    [property: Description("The card number encrypted for the bank, as a compact JWE (RSA-OAEP-256, A256GCM). In Development, "
+                           + "from the starter folder: dotnet run tools/jwe-tool.cs -- encrypt --key .dev-keys/bank-dev-1.public.pem <PAN>")]
+    string? EncryptedPan);
 
 /// <summary>
 /// Reads and validates a lock or unlock request. Every failure is a 400 <see cref="ErrorCodes.InvalidRequest"/> in

@@ -17,6 +17,8 @@ The first slice of the bank's partner-facing Card Control API: an external partn
 | `POST` | `/v1/cards/lock` | Bearer token with `CardControl.Write` | Lock a card |
 | `POST` | `/v1/cards/unlock` | Bearer token with `CardControl.Write` | Unlock a card |
 | `GET` | `/healthz` | Anonymous | Liveness probe |
+| `GET` | `/openapi/v1.json` | Anonymous, Development only | OpenAPI description of this API |
+| `GET` | `/swagger` | Anonymous, Development only | Swagger UI, for trying the API by hand |
 
 ### Request
 
@@ -79,6 +81,12 @@ Every error, including 401 and 403, is an RFC 9457 Problem Details object with a
 
 A repeated lock or unlock returns 409, not 200 (see the open questions in §8). This makes retries safe for the partner: after a 5xx, a retry either succeeds or returns 409, which means the card is already in the requested state.
 
+### OpenAPI and Swagger UI
+
+While the service runs in the Development environment, `/swagger` opens Swagger UI and `/openapi/v1.json` is the OpenAPI document behind it. In every other environment neither route is mapped: with a valid token they answer 404, and without one 401, like any route that doesn't exist (§4.1, D16). The document describes `lock` and `unlock`: the `X-Initiating-User` header, the request body, the success body, the error responses as Problem Details, and a bearer scheme, so the **Authorize** button sends a token. The error responses listed are the ones implemented so far; a step that adds a status code adds it to the document.
+
+To try a call: get a token from the mock identity provider and paste it into **Authorize**, make the `encryptedPan` with jwe-tool (the field's description says how), then use **Try it out**. `/healthz` is left out of the document.
+
 ## 3. Request flow
 
 Lock is shown; unlock differs only in the final call.
@@ -120,7 +128,7 @@ The API never checks the card's status itself. If it rejected "already locked" o
 
 - JWT bearer authentication using the identity provider's discovery document. Signing keys come from its JWKS and refresh automatically (the mock identity provider creates a new key every time it starts).
 - Checked: signature (RS256 only), issuer, audience `api://card-control`, expiry and not-before, with a **clock skew of 30 seconds**. The default of 5 minutes would accept tokens up to 5 minutes after they expire.
-- `CardControl.Write` (from the `roles` claim) is required by the **fallback authorisation policy**, so every endpoint is protected unless it's explicitly marked anonymous. Only `/healthz` is.
+- `CardControl.Write` (from the `roles` claim) is required by the **fallback authorisation policy**, so every endpoint is protected unless it's explicitly marked anonymous. Only `/healthz` is, plus the OpenAPI document in Development, where it is mapped (§2). Swagger UI is middleware, so it is placed before authorisation: the fallback policy would otherwise answer 401 for its files. It is also Development only. For the same reason, a request for a route that doesn't exist gets 401 without a token, not 404.
 - `RequireHttpsMetadata` is turned off only in Development, because the mock identity provider uses plain HTTP.
 - Missing or invalid token → 401. Valid token without the role, or without the `azp` claim that identifies the partner → 403.
 
@@ -173,6 +181,7 @@ The API never checks the card's status itself. If it rejected "already locked" o
 |---|---|
 | Forged, expired or misdirected token | Signature checked against the JWKS (RS256 only); issuer, audience and expiry checks; 30-second skew |
 | Client without the role | Fallback policy → 403 |
+| The API's contract and a call-it-from-a-page tool open to anyone | OpenAPI and Swagger UI are mapped only in Development (DOC-02) |
 | Partner acts on another corporate's card | Per-partner allow-list plus ownership check |
 | Finding out which card numbers exist | Same 404 for unknown, not-yours and no-corporate cards |
 | PAN leaks into logs or errors | `Pan` type, no body logging (including downstream responses), generic error details, log-scan test |
@@ -287,6 +296,8 @@ Each criterion is one testable statement, and every criterion has at least one a
 | PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes |
 | PAN-02 | `Pan.ToString()`, string interpolation, and a record containing a `Pan` | Only the last four digits are visible | Unit |
 | ERR-01 | Any error response, including 401 and 403 | `application/problem+json` with `status`, `code` and `traceId` | Fakes |
+| DOC-01 | Development: `GET /openapi/v1.json` and `GET /swagger/index.html`, no token | 200. The document describes `lock` and `unlock` with the `X-Initiating-User` header, the request body, the success and error responses and a bearer scheme, and leaves out `/healthz` | Fakes |
+| DOC-02 | Any other environment: the same requests | 404 with a valid token and 401 without one (the fallback policy answers every unmapped route the same way); `POST /v1/cards/lock` without a token is still 401 | Fakes |
 | CFG-01 | The committed Development settings, with the private key supplied by the test (D14) | The app starts | Stubs |
 | CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes |
 | CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes |
@@ -329,7 +340,7 @@ The script grows with the delivery plan (§10): it's created in step 4, and each
 | 4000056655665556 | CORP-2002 | Cancelled | Lock as `CORP-2002` | 422 `CardCancelled` | 7 |
 | 4012888888881881 | CORP-2002 | Active | Lock as `CORP-2002` while the card platform returns 503 to every call (`PUT /admin/faults`), then clear the faults | 503 `DownstreamUnavailable` | 7 |
 
-From step 4 the script also uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
+From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
 
 For trying single requests by hand, a `.http` file next to the API project holds the same calls; paste in a JWE from jwe-tool.
 
@@ -375,11 +386,12 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 2. This design doc
 - [x] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
 - [ ] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
+- [x] 4a. OpenAPI document and Swagger UI, Development only (DOC-01, DOC-02). Added after step 3 was done, so it is numbered 4a and the step numbers in code comments and CLAUDE.md stay valid
 - [ ] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
 - [ ] 6. JWE hardening (JWE-02 to JWE-04)
 - [ ] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
 - [ ] 8. PAN safety: `Pan` type and log-scan test (PAN)
-- [ ] 9. README (how to run, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
+- [ ] 9. README (how to run and how to try it in Swagger UI, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
 
 ## 11. Decision log
 
@@ -400,3 +412,4 @@ Each step lands as one to three commits with the tests for its acceptance criter
 | D13 | 2026-12-03 | xUnit v2, with `Microsoft.AspNetCore.Mvc.Testing` pinned to 10.0.15 | The SDK has no `xunit3` template. `dotnet add package` takes 11.0.0 by default, which doesn't support `net10.0`, so every package is pinned to a 10.0.x version |
 | D14 | 2026-12-04 | CFG-01 runs on the committed Development settings with only the JWE key replaced: the test generates a key and writes it to a temporary file outside the repository | The committed settings point at `starter/.dev-keys/`, which `keygen` creates and which isn't committed, so on a fresh clone the app correctly refuses to start with them (CFG-03). A temporary file keeps the real startup path (settings, validation, PEM loading) under test. Replacing the key store in memory was rejected: it would bypass that path and need test-only wiring around the validator |
 | D15 | 2026-12-04 | The API logs unexpected exceptions itself, in the exception handler that returns the 500 | .NET 10 doesn't log an exception that an `IExceptionHandler` has handled (confirmed: with the log call removed, nothing is logged), so without this a 500 would leave no trace. The response stays generic; the cause goes to the log only |
+| D16 | 2026-12-04 | The OpenAPI document comes from `Microsoft.AspNetCore.OpenApi` and the page from `Swashbuckle.AspNetCore.SwaggerUI`; both are mapped only in Development | .NET generates the document but ships no UI. The SwaggerUI package only serves the static page, so it stays a small dependency and Swashbuckle's generator isn't used. Development only keeps "`/healthz` is the only anonymous route" true everywhere else, and nothing in production describes or offers to call the API. The handlers read the header and body themselves (to return this API's own errors), so the document gets the header, body and responses from explicit metadata, and DOC-01 checks it so it can't drift from the code |
