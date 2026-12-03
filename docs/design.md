@@ -369,7 +369,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 
 - [x] 1. Setup: starter kit in `starter/`; ignore `.dev-keys/`; solution, API and test projects; `/healthz` (CFG-01)
 - [x] 2. This design doc
-- [ ] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
+- [x] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
 - [ ] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
 - [ ] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
 - [ ] 6. JWE hardening (JWE-02 to JWE-04)

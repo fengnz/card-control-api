@@ -1,8 +1,20 @@
+using CardControl.Api.Endpoints;
+using CardControl.Api.Security;
+
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddPartnerAuthentication(builder.Environment);
+
 var app = builder.Build();
 
-// Liveness probe. Anonymous by design: it has to answer without a token.
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Liveness probe. Anonymous by design: it has to answer without a token. Everything else is
+// protected by the fallback policy.
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+app.MapCardEndpoints();
 
 app.Run();
 
