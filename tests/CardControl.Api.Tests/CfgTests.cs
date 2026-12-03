@@ -1,19 +1,16 @@
 using System.Net;
 using System.Net.Http.Json;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
+using CardControl.Api.Tests.TestSupport;
 
 namespace CardControl.Api.Tests;
 
-public class CfgTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public class CfgTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     [Fact]
     [Trait("AC", "CFG-01")]
     public async Task App_starts_with_the_committed_Development_settings()
     {
-        using var client = factory
-            .WithWebHostBuilder(builder => builder.UseEnvironment("Development").Quiet())
-            .CreateClient();
+        using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/healthz");
 

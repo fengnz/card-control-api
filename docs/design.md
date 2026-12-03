@@ -286,7 +286,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes |
 | PAN-02 | `Pan.ToString()`, string interpolation, and a record containing a `Pan` | Only the last four digits are visible | Unit |
 | ERR-01 | Any error response, including 401 and 403 | `application/problem+json` with `status`, `code` and `traceId` | Fakes |
-| CFG-01 | The committed Development settings | The app starts | Stubs |
+| CFG-01 | The committed Development settings, with the private key supplied by the test (D14) | The app starts | Stubs |
 | CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes |
 | CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes |
 
@@ -294,7 +294,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 
 - Tag each test with the criteria it covers, for example `[Trait("AC", "ENT-03")]`, and name it after the behaviour, for example `Lock_returns_404_when_card_belongs_to_another_corporate`.
 - Tokens are signed with a test RSA key and carry the same claims as the mock identity provider: `iss` `http://localhost:5090`, `aud` `api://card-control`, `azp` `partner-app`, `roles` `["CardControl.Write"]`, `iat`, `nbf` and `exp`. Expired tokens are signed with past times; tests never wait.
-- JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2).
+- JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2). The key pair is generated for each test run. Its private half is written to a temporary folder outside the repository and deleted afterwards, and the API's `Jwe:Keys:0` settings are overridden to point at it (D14). The dev key in `starter/.dev-keys/` is never used, and everything else in the committed Development settings is used as is.
 - The partner is `partner-app`, enabled for `CORP-1001` and `CORP-2002`. The seed cards are in §7.3.
 - "No downstream call" is asserted from the fake handler's recorded requests, or from the card platform's audit trail when using the real stubs.
 - Timeouts are tested with short configured timeouts and a fake that never responds.
@@ -394,3 +394,4 @@ Each step lands as one to three commits with the tests for its acceptance criter
 | D11 | 2026-12-03 | Smoke test as a .NET file-based app (`scripts/smoke.cs`), started at step 4 | Runs anywhere the .NET 10 SDK does, Windows included, like jwe-tool, and checks each later step against the real services with one command. Not Postman: reviewers may not have it, it syncs to the cloud, and it can't create the JWE |
 | D12 | 2026-12-03 | `global.json` selects SDK 10 (floor `10.0.100`, `rollForward: latestFeature`) | The machine also has SDK 11 installed, which `dotnet` would pick by default, and its templates target `net11.0`. The loose floor keeps any 10.0.x SDK working for reviewers. A reviewer with only SDK 11 gets a clear "compatible SDK not found" error |
 | D13 | 2026-12-03 | xUnit v2, with `Microsoft.AspNetCore.Mvc.Testing` pinned to 10.0.15 | The SDK has no `xunit3` template. `dotnet add package` takes 11.0.0 by default, which doesn't support `net10.0`, so every package is pinned to a 10.0.x version |
+| D14 | 2026-12-04 | CFG-01 runs on the committed Development settings with only the JWE key replaced: the test generates a key and writes it to a temporary file outside the repository | The committed settings point at `starter/.dev-keys/`, which `keygen` creates and which isn't committed, so on a fresh clone the app correctly refuses to start with them (CFG-03). A temporary file keeps the real startup path (settings, validation, PEM loading) under test. Replacing the key store in memory was rejected: it would bypass that path and need test-only wiring around the validator |

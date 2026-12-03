@@ -1,11 +1,16 @@
 using CardControl.Api.Endpoints;
 using CardControl.Api.Security;
+using CardControl.Api.Security.Jwe;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddPartnerAuthentication(builder.Environment);
+builder.Services.AddJweDecryption();
 
 var app = builder.Build();
+
+// Load the JWE private keys now, so a missing or unusable key stops the app at startup (design §6).
+_ = app.Services.GetRequiredService<JweKeyStore>();
 
 app.UseAuthentication();
 app.UseAuthorization();
