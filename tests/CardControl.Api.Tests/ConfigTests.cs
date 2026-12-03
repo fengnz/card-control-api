@@ -1,3 +1,4 @@
+using System.Net;
 using CardControl.Api.Tests.TestSupport;
 
 namespace CardControl.Api.Tests;
@@ -40,6 +41,53 @@ public class ConfigTests
         {
             File.Delete(notAKey);
         }
+    }
+
+    // ---- CFG-02: downstream base URLs ----
+
+    [Theory]
+    [Trait("AC", "CFG-02")]
+    [InlineData("Tokenisation:BaseUrl", "")]
+    [InlineData("Tokenisation:BaseUrl", "   ")]
+    [InlineData("Tokenisation:BaseUrl", "http://localhost:5070")] // no trailing slash
+    [InlineData("Tokenisation:BaseUrl", "http://localhost:5070/tokenisation")] // no trailing slash, with a path
+    [InlineData("Tokenisation:BaseUrl", "ftp://localhost:5070/")]
+    [InlineData("CardPlatform:BaseUrl", "")]
+    [InlineData("CardPlatform:BaseUrl", "http://localhost:5080")] // no trailing slash
+    [InlineData("CardPlatform:BaseUrl", "localhost:5080/")] // not an http(s) URL
+    [InlineData("CardPlatform:BaseUrl", "/relative/")]
+    public void Startup_fails_when_a_downstream_base_url_is_missing_or_malformed(string setting, string value)
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?> { [setting] = value });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains(setting, message);
+    }
+
+    /// <summary>
+    /// The reason for the trailing-slash rule: a base URL with a path keeps it when a request path is added, so the
+    /// API can sit behind a gateway prefix.
+    /// </summary>
+    [Fact]
+    [Trait("AC", "CFG-02")]
+    public async Task Base_url_path_is_kept_when_requests_are_sent()
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?>
+        {
+            ["Tokenisation:BaseUrl"] = "http://localhost:5070/gateway/tokenisation/",
+            ["CardPlatform:BaseUrl"] = "http://localhost:5080/gateway/cards-platform/",
+        });
+        factory.Downstream.Respond = request => request.RequestUri!.AbsolutePath.EndsWith("/tokens", StringComparison.Ordinal)
+            ? FakeDownstream.TokenResponse()
+            : FakeDownstream.CardResponse("Locked");
+
+        using var response = await factory.SendAsync(factory.RequestFor(TestPans.CorporateOneActive));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            ["/gateway/tokenisation/tokens", $"/gateway/cards-platform/cards/{FakeDownstream.CardToken}/lock"],
+            factory.Downstream.Requests.Select(r => r.Path));
     }
 
     /// <summary>Starts the host, expects it to fail, and returns the messages of the whole exception chain.</summary>

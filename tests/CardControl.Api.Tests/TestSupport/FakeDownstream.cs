@@ -1,0 +1,72 @@
+using System.Net;
+using System.Net.Http.Json;
+
+namespace CardControl.Api.Tests.TestSupport;
+
+public sealed record RecordedRequest(HttpMethod Method, string Path, string? Body);
+
+/// <summary>
+/// Stands in for both the tokenisation API and the card platform (the "Fakes" layer). It records every request
+/// the API sends, so tests can assert on what went out, or that nothing did. By default it answers like a
+/// healthy downstream. A test can replace the answer, for example to return an error or to throw.
+/// </summary>
+public sealed class FakeDownstream : HttpMessageHandler
+{
+    public const string CardToken = "ctok_fake";
+
+    private readonly Lock _gate = new();
+    private readonly List<RecordedRequest> _requests = [];
+
+    /// <summary>Replaces the default answer. It runs after the request has been recorded.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage>? Respond { get; set; }
+
+    public IReadOnlyList<RecordedRequest> Requests
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _requests];
+        }
+    }
+
+    public void Reset()
+    {
+        lock (_gate)
+            _requests.Clear();
+        Respond = null;
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        lock (_gate)
+            _requests.Add(new RecordedRequest(request.Method, request.RequestUri!.AbsolutePath, body));
+
+        return Respond?.Invoke(request) ?? HealthyAnswer(request);
+    }
+
+    /// <summary>What the tokenisation API answers for a valid PAN.</summary>
+    public static HttpResponseMessage TokenResponse() => Json(new { cardToken = CardToken });
+
+    /// <summary>What the card platform answers after a lock or unlock: the updated card.</summary>
+    public static HttpResponseMessage CardResponse(string status) => Json(new
+    {
+        cardToken = CardToken,
+        corporateId = "CORP-1001",
+        cardholderName = "Test Cardholder",
+        maskedPan = "411111******1111",
+        status,
+        updatedAt = "2026-01-01T00:00:00+00:00",
+    });
+
+    private static HttpResponseMessage HealthyAnswer(HttpRequestMessage request) =>
+        (request.Method.Method, request.RequestUri!.AbsolutePath) switch
+        {
+            ("POST", "/tokens") => TokenResponse(),
+            ("POST", $"/cards/{CardToken}/lock") => CardResponse("Locked"),
+            ("POST", $"/cards/{CardToken}/unlock") => CardResponse("Active"),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+
+    private static HttpResponseMessage Json(object body) => new() { Content = JsonContent.Create(body) };
+}

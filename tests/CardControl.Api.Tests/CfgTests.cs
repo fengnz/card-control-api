@@ -4,12 +4,17 @@ using CardControl.Api.Tests.TestSupport;
 
 namespace CardControl.Api.Tests;
 
-public class CfgTests(ApiFactory factory) : IClassFixture<ApiFactory>
+public class CfgTests
 {
+    /// <summary>
+    /// The committed Development settings, including both downstream addresses, pass startup validation. Only the
+    /// JWE key differs from them: the dev key is generated locally and isn't committed (design D14).
+    /// </summary>
     [Fact]
     [Trait("AC", "CFG-01")]
     public async Task App_starts_with_the_committed_Development_settings()
     {
+        using var factory = new StubbedApiFactory();
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/healthz");

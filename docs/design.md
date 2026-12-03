@@ -32,8 +32,9 @@ Content-Type: application/json
 | Input | Rules |
 |---|---|
 | `X-Initiating-User` header | Required, exactly once; trimmed; 1–128 characters; no control characters |
-| `corporateId` | Required; at most 64 characters; compared exactly (ordinal) |
-| `encryptedPan` | Required; compact JWE; at most 2,048 characters |
+| `corporateId` | Required, not blank; at most 64 characters; compared exactly (ordinal), so it is not trimmed |
+| `encryptedPan` | Required, not empty; compact JWE; at most 2,048 characters |
+| Body | JSON object (`Content-Type: application/json`); unknown fields are ignored. Malformed JSON, a wrong field type or another content type is `InvalidRequest` in the error shape below, not the framework's default |
 
 The encrypted PAN goes in the body, never in the URL, because URLs end up in access logs. A request with more than one `X-Initiating-User` header is rejected: ASP.NET Core would otherwise join the values (`alice,bob`) and that string would reach the audit trail.
 
@@ -61,7 +62,7 @@ Every error, including 401 and 403, is an RFC 9457 Problem Details object with a
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `InvalidRequest` | A header or body field is missing or invalid |
+| 400 | `InvalidRequest` | A header or body field is missing or invalid. The `detail` names the field or rule that failed, never the value |
 | 400 | `InvalidEncryptedPan` | The JWE can't be decrypted (one response for every cause) |
 | 400 | `InvalidPan` | The decrypted value isn't a valid card number |
 | 401 | `Unauthorized` | Token missing, invalid, expired or issued for another audience |
@@ -258,7 +259,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | IN-02 | `X-Initiating-User` sent twice | 400 `InvalidRequest`; no downstream call | Fakes |
 | IN-03 | `corporateId` missing or longer than 64 characters | 400 `InvalidRequest`; no downstream call | Fakes |
 | IN-04 | `encryptedPan` missing or longer than 2,048 characters | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-05 | Body isn't valid JSON | 400 `InvalidRequest` | Fakes |
+| IN-05 | Body isn't valid JSON, isn't a JSON object, has a field of the wrong type, or isn't sent as JSON | 400 `InvalidRequest`, in this API's error shape; no downstream call | Fakes |
 | ENT-01 | `corporateId` not enabled for the partner (`CORP-3003`), even with an undecryptable `encryptedPan` | 403 `CorporateNotEnabled`; no downstream call | Fakes |
 | ENT-02 | The token's `azp` isn't a configured partner | 403 `CorporateNotEnabled`; no downstream call | Fakes |
 | ENT-03 | 4012888888881881 (a `CORP-2002` card) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs |
@@ -297,6 +298,8 @@ Each criterion is one testable statement, and every criterion has at least one a
 - JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2). The key pair is generated for each test run. Its private half is written to a temporary folder outside the repository and deleted afterwards, and the API's `Jwe:Keys:0` settings are overridden to point at it (D14). The dev key in `starter/.dev-keys/` is never used, and everything else in the committed Development settings is used as is.
 - The partner is `partner-app`, enabled for `CORP-1001` and `CORP-2002`. The seed cards are in §7.3.
 - "No downstream call" is asserted from the fake handler's recorded requests, or from the card platform's audit trail when using the real stubs.
+- The test host also captures what the API logs (Information and above), so tests can check that a failure is logged and that a PAN is not.
+- The starter card platform trims `initiatingUser` itself, so a Stubs test can't show that this API trims it. AUD-01 is also checked in the Fakes layer, on the request the API sends.
 - Timeouts are tested with short configured timeouts and a fake that never responds.
 - `dotnet test` must pass on a fresh clone: no running services, no `.dev-keys/`, no network access and no sleeps.
 
@@ -359,6 +362,7 @@ For trying single requests by hand, a `.http` file next to the API project holds
 - A circuit breaker for the card platform.
 - Container image, Helm chart, readiness probe.
 - Replay protection for JWEs.
+- Keep the PAN as bytes and zero it after use, never as a `string`, together with Key Vault unwrapping and disabling crash dumps. This reduces the time the PAN is readable in process memory but can't eliminate it, because the HTTP stack keeps its own copies (see §4.2).
 - Contract tests against the real tokenisation API and card platform.
 - More card operations (status, cancel).
 - Further hardening: a 16 KiB request body limit, `Retry-After` on 503, stricter `corporateId` characters, an allow-list of JWE header fields, and checking the format of the platform's `maskedPan`.
@@ -395,3 +399,4 @@ Each step lands as one to three commits with the tests for its acceptance criter
 | D12 | 2026-12-03 | `global.json` selects SDK 10 (floor `10.0.100`, `rollForward: latestFeature`) | The machine also has SDK 11 installed, which `dotnet` would pick by default, and its templates target `net11.0`. The loose floor keeps any 10.0.x SDK working for reviewers. A reviewer with only SDK 11 gets a clear "compatible SDK not found" error |
 | D13 | 2026-12-03 | xUnit v2, with `Microsoft.AspNetCore.Mvc.Testing` pinned to 10.0.15 | The SDK has no `xunit3` template. `dotnet add package` takes 11.0.0 by default, which doesn't support `net10.0`, so every package is pinned to a 10.0.x version |
 | D14 | 2026-12-04 | CFG-01 runs on the committed Development settings with only the JWE key replaced: the test generates a key and writes it to a temporary file outside the repository | The committed settings point at `starter/.dev-keys/`, which `keygen` creates and which isn't committed, so on a fresh clone the app correctly refuses to start with them (CFG-03). A temporary file keeps the real startup path (settings, validation, PEM loading) under test. Replacing the key store in memory was rejected: it would bypass that path and need test-only wiring around the validator |
+| D15 | 2026-12-04 | The API logs unexpected exceptions itself, in the exception handler that returns the 500 | .NET 10 doesn't log an exception that an `IExceptionHandler` has handled (confirmed: with the log call removed, nothing is logged), so without this a 500 would leave no trace. The response stays generic; the cause goes to the log only |

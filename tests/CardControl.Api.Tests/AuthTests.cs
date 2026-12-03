@@ -10,15 +10,22 @@ namespace CardControl.Api.Tests;
 /// </summary>
 /// <remarks>
 /// <c>/v1/cards/lock</c> and <c>/unlock</c> carry no authorization attribute, so a rejection here also shows
-/// the fallback policy is protecting them. Until step 4 replaces the placeholders, a request that passes
-/// authentication gets 501 <c>NotImplemented</c>.
+/// the fallback policy is protecting them. A rejected request never reaches a downstream service.
 /// </remarks>
-public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
+public class AuthTests : IClassFixture<ApiFactory>
 {
-    private const string LockRoute = "/v1/cards/lock";
-    private const string UnlockRoute = "/v1/cards/unlock";
+    private const string LockRoute = CardRequest.LockRoute;
+    private const string UnlockRoute = CardRequest.UnlockRoute;
 
-    private TestTokenIssuer Tokens => factory.Tokens;
+    private readonly ApiFactory _factory;
+
+    public AuthTests(ApiFactory factory)
+    {
+        _factory = factory;
+        _factory.Downstream.Reset();
+    }
+
+    private TestTokenIssuer Tokens => _factory.Tokens;
 
     // ---- AUTH-01: no token ----
 
@@ -28,24 +35,26 @@ public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [InlineData(UnlockRoute)]
     public async Task Request_without_a_token_is_rejected_with_401(string route)
     {
-        using var client = factory.CreateClientWithToken(null);
+        using var client = _factory.CreateClientWithToken(null);
 
         var response = await client.PostAsync(route, content: null);
 
         await response.IsProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized");
         Assert.Equal("Bearer", response.Headers.WwwAuthenticate.Single().ToString());
+        AssertNothingSentDownstream();
     }
 
     [Fact]
     [Trait("AC", "AUTH-01")]
     public async Task Request_with_a_non_bearer_scheme_is_rejected_with_401()
     {
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Basic dXNlcjpwYXNz");
 
         var response = await client.PostAsync(LockRoute, content: null);
 
         await response.IsProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized");
+        AssertNothingSentDownstream();
     }
 
     // ---- AUTH-02, AUTH-03, AUTH-04: tokens that must be rejected ----
@@ -65,13 +74,14 @@ public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [InlineData("expired-60-seconds-ago")]
     public async Task Invalid_token_is_rejected_with_401(string scenario)
     {
-        using var client = factory.CreateClientWithToken(TokenFor(scenario));
+        using var client = _factory.CreateClientWithToken(TokenFor(scenario));
 
         var response = await client.PostAsync(LockRoute, content: null);
 
         var body = await response.IsProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized");
         Assert.Equal("Bearer error=\"invalid_token\"", response.Headers.WwwAuthenticate.Single().ToString());
         Assert.DoesNotContain("IDX", body); // no validation detail leaks to the partner
+        AssertNothingSentDownstream();
     }
 
     // ---- AUTH-05: clock skew ----
@@ -80,12 +90,11 @@ public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Trait("AC", "AUTH-05")]
     public async Task Token_that_expired_inside_the_30_second_skew_is_accepted()
     {
-        var token = Tokens.Create(new TokenSpec { ExpiresIn = TimeSpan.FromSeconds(-10) });
-        using var client = factory.CreateClientWithToken(token);
+        var token = new TokenSpec { ExpiresIn = TimeSpan.FromSeconds(-10) };
 
-        var response = await client.PostAsync(LockRoute, content: null);
+        using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.CorporateOneActive), token);
 
-        await response.IsProblemAsync(HttpStatusCode.NotImplemented, "NotImplemented");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     // ---- AUTH-06, AUTH-07: valid token, but not allowed ----
@@ -102,26 +111,12 @@ public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [InlineData("blank-azp", LockRoute)]
     public async Task Valid_token_without_the_role_or_the_partner_is_rejected_with_403(string scenario, string route)
     {
-        using var client = factory.CreateClientWithToken(TokenFor(scenario));
+        using var client = _factory.CreateClientWithToken(TokenFor(scenario));
 
         var response = await client.PostAsync(route, content: null);
 
         await response.IsProblemAsync(HttpStatusCode.Forbidden, "Forbidden");
-    }
-
-    // ---- Accepted ----
-
-    [Theory]
-    [InlineData(LockRoute)]
-    [InlineData(UnlockRoute)]
-    public async Task Valid_token_with_the_role_reaches_the_endpoint(string route)
-    {
-        using var client = factory.CreateClientWithToken(Tokens.Create());
-
-        var response = await client.PostAsync(route, content: null);
-
-        // Temporary: the placeholder answers 501 until step 4 implements lock and unlock.
-        await response.IsProblemAsync(HttpStatusCode.NotImplemented, "NotImplemented");
+        AssertNothingSentDownstream();
     }
 
     // ---- AUTH-08: the one anonymous route ----
@@ -130,12 +125,15 @@ public class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Trait("AC", "AUTH-08")]
     public async Task Healthz_answers_without_a_token()
     {
-        using var client = factory.CreateClientWithToken(null);
+        using var client = _factory.CreateClientWithToken(null);
 
         var response = await client.GetAsync("/healthz");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
+
+    private void AssertNothingSentDownstream() =>
+        Assert.True(_factory.Downstream.Requests.Count == 0, "A rejected request reached a downstream service.");
 
     private string TokenFor(string scenario) => scenario switch
     {

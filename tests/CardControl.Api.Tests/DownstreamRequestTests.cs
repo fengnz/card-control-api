@@ -1,0 +1,123 @@
+using System.Net;
+using System.Text.Json;
+using CardControl.Api.Tests.TestSupport;
+using Microsoft.Extensions.Logging;
+
+namespace CardControl.Api.Tests;
+
+/// <summary>
+/// Exactly what the API sends to the tokenisation API and the card platform (the Fakes layer records every
+/// request). The starter stub trims <c>initiatingUser</c> itself, so only the request the API sends can show that
+/// the API trims it too.
+/// </summary>
+public class DownstreamRequestTests : IClassFixture<ApiFactory>
+{
+    private readonly ApiFactory _factory;
+
+    public DownstreamRequestTests(ApiFactory factory)
+    {
+        _factory = factory;
+        _factory.Downstream.Reset();
+    }
+
+    [Theory]
+    [Trait("AC", "AUD-01")]
+    [Trait("AC", "OPS-01")]
+    [InlineData(CardRequest.LockRoute, "lock")]
+    [InlineData(CardRequest.UnlockRoute, "unlock")]
+    public async Task Request_is_tokenised_then_sent_with_the_trimmed_user_and_the_partner(string route, string action)
+    {
+        var request = _factory.RequestFor(TestPans.CorporateOneActive, route) with { InitiatingUser = ["  jane.smith@acme.example\t "] };
+
+        using var response = await _factory.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var sent = _factory.Downstream.Requests;
+        Assert.Collection(
+            sent,
+            tokenise =>
+            {
+                Assert.Equal(HttpMethod.Post, tokenise.Method);
+                Assert.Equal("/tokens", tokenise.Path);
+                Assert.Equal(TestPans.CorporateOneActive, Field(tokenise, "pan"));
+            },
+            change =>
+            {
+                Assert.Equal(HttpMethod.Post, change.Method);
+                Assert.Equal($"/cards/{FakeDownstream.CardToken}/{action}", change.Path);
+                Assert.Equal("jane.smith@acme.example", Field(change, "initiatingUser"));
+                Assert.Equal("partner-app", Field(change, "channel"));
+            });
+    }
+
+    [Fact]
+    [Trait("AC", "AUD-01")]
+    public async Task Channel_and_user_come_from_the_token_and_the_header_never_from_the_body()
+    {
+        var request = _factory.RequestFor(TestPans.CorporateOneActive);
+        request = request with
+        {
+            InitiatingUser = ["jane.smith@acme.example"],
+            RawBody = $$"""
+                {"corporateId":"CORP-1001","encryptedPan":"{{request.EncryptedPan}}","channel":"spoofed","initiatingUser":"spoofed"}
+                """,
+        };
+
+        using var response = await _factory.SendAsync(request, new TokenSpec { AuthorizedParty = "other-partner" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var change = _factory.Downstream.Requests.Last();
+        Assert.Equal("jane.smith@acme.example", Field(change, "initiatingUser"));
+        Assert.Equal("other-partner", Field(change, "channel"));
+    }
+
+    [Fact]
+    public async Task Pan_goes_only_to_the_tokenisation_API_and_never_comes_back()
+    {
+        var encryptedPan = _factory.EncryptPan(TestPans.CorporateOneActive);
+        var request = _factory.RequestFor(TestPans.CorporateOneActive) with { EncryptedPan = encryptedPan };
+
+        using var response = await _factory.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var responseBody = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(TestPans.CorporateOneActive, responseBody);
+        Assert.DoesNotContain(encryptedPan, responseBody);
+
+        var sent = _factory.Downstream.Requests;
+        Assert.Equal(2, sent.Count);
+        Assert.Contains(TestPans.CorporateOneActive, sent[0].Body);
+        Assert.DoesNotContain(TestPans.CorporateOneActive, sent[1].Body);
+        Assert.DoesNotContain(encryptedPan, sent[0].Body);
+        Assert.DoesNotContain(encryptedPan, sent[1].Body);
+    }
+
+    [Fact]
+    [Trait("AC", "OPS-01")]
+    public async Task Success_is_logged_once_with_who_and_which_card_and_without_the_pan()
+    {
+        var encryptedPan = _factory.EncryptPan(TestPans.CorporateOneActive);
+        var request = _factory.RequestFor(TestPans.CorporateOneActive) with
+        {
+            EncryptedPan = encryptedPan,
+            InitiatingUser = ["log-check.user@acme.example"],
+        };
+
+        using var response = await _factory.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var entry = Assert.Single(_factory.Logs.Entries, e => e.Message.Contains("log-check.user@acme.example"));
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains("partner-app", entry.Message);
+        Assert.Contains("CORP-1001", entry.Message);
+        Assert.Contains(FakeDownstream.CardToken, entry.Message);
+        // Nothing the API logs, for this request or any other, contains the PAN or its JWE (the full scan is step 8).
+        Assert.DoesNotContain(_factory.Logs.Entries, e => e.Message.Contains(TestPans.CorporateOneActive) || e.Message.Contains(encryptedPan));
+    }
+
+    private static string? Field(RecordedRequest request, string name)
+    {
+        using var document = JsonDocument.Parse(request.Body!);
+        return document.RootElement.GetProperty(name).GetString();
+    }
+}
