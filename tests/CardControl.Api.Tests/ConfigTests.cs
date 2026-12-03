@@ -90,6 +90,73 @@ public class ConfigTests
             factory.Downstream.Requests.Select(r => r.Path));
     }
 
+    // ---- CFG-04: partners ----
+
+    [Fact]
+    [Trait("AC", "CFG-04")]
+    public void Startup_fails_when_no_partner_is_configured()
+    {
+        // Production has no committed partners, so a deployment that forgets them must not start.
+        using var factory = new ApiFactory(ProductionSettings.Create(withPartners: false)) { EnvironmentName = "Production" };
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains("Partners needs at least one partner", message);
+    }
+
+    [Theory]
+    [Trait("AC", "CFG-04")]
+    [InlineData("Partners:0:ClientId", "", "Partners:0:ClientId")]
+    [InlineData("Partners:0:ClientId", "   ", "Partners:0:ClientId")]
+    [InlineData("Partners:0:AllowedCorporates:1", "", "Partners:0:AllowedCorporates:1")]
+    [InlineData("Partners:0:AllowedCorporates:1", "CORP-1001", "Partners:0:AllowedCorporates:1")] // listed twice
+    [InlineData("Partners:0:AllowedCorporates:1", "CORP\u0007", "Partners:0:AllowedCorporates:1")]
+    public void Startup_fails_when_a_partner_or_corporate_is_malformed(string setting, string value, string expectedInMessage)
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?> { [setting] = value });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains(expectedInMessage, message);
+    }
+
+    [Fact]
+    [Trait("AC", "CFG-04")]
+    public void Startup_fails_when_a_corporate_id_is_longer_than_a_request_may_carry()
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?> { ["Partners:0:AllowedCorporates:1"] = new string('C', 65) });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains("Partners:0:AllowedCorporates:1", message);
+    }
+
+    [Fact]
+    [Trait("AC", "CFG-04")]
+    public void Startup_fails_when_two_partners_share_a_client_id()
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?>
+        {
+            ["Partners:1:ClientId"] = "partner-app",
+            ["Partners:1:AllowedCorporates:0"] = "CORP-1001",
+        });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains("Partners:1:ClientId 'partner-app' is used more than once", message);
+    }
+
+    [Fact]
+    [Trait("AC", "CFG-04")]
+    public void Startup_fails_when_a_partner_has_no_corporates()
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?> { ["Partners:1:ClientId"] = "second-partner" });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains("Partners:1:AllowedCorporates needs at least one corporate", message);
+    }
+
     /// <summary>Starts the host, expects it to fail, and returns the messages of the whole exception chain.</summary>
     private static string StartupFailureMessage(ApiFactory factory)
     {

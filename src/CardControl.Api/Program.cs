@@ -1,5 +1,6 @@
 using CardControl.Api.Cards;
 using CardControl.Api.Documentation;
+using CardControl.Api.Entitlement;
 using CardControl.Api.Endpoints;
 using CardControl.Api.Errors;
 using CardControl.Api.Security;
@@ -10,6 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddErrorHandling();
 builder.Services.AddPartnerAuthentication(builder.Environment);
 builder.Services.AddJweDecryption();
+builder.Services.AddEntitlement();
 builder.Services.AddCardActions();
 if (builder.Environment.IsDevelopment())
     builder.Services.AddApiDocumentation();

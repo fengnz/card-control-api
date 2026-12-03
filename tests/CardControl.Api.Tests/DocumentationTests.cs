@@ -109,18 +109,5 @@ public class DocumentationTests : IClassFixture<ApiFactory>
         await response.IsProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized");
     }
 
-    /// <summary>
-    /// The Production environment loads no <c>appsettings.Development.json</c>, so the settings it would get from
-    /// real configuration are supplied here.
-    /// </summary>
-    private static ApiFactory ProductionFactory() => new(new Dictionary<string, string?>
-    {
-        ["Authentication:Authority"] = "https://idp.example.com",
-        ["Authentication:Audience"] = TestTokenIssuer.Audience,
-        ["Tokenisation:BaseUrl"] = "https://tokenisation.example.com/",
-        ["CardPlatform:BaseUrl"] = "https://card-platform.example.com/",
-    })
-    {
-        EnvironmentName = "Production",
-    };
+    private static ApiFactory ProductionFactory() => new(ProductionSettings.Create()) { EnvironmentName = "Production" };
 }

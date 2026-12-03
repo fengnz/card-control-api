@@ -34,7 +34,7 @@ Content-Type: application/json
 | Input | Rules |
 |---|---|
 | `X-Initiating-User` header | Required, exactly once; trimmed; 1–128 characters; no control characters |
-| `corporateId` | Required, not blank; at most 64 characters; compared exactly (ordinal), so it is not trimmed |
+| `corporateId` | Required, not blank; at most 64 characters; no control characters (a rejected value is logged, §4.7); compared exactly (ordinal), so it is not trimmed |
 | `encryptedPan` | Required, not empty; compact JWE; at most 2,048 characters |
 | Body | JSON object (`Content-Type: application/json`); unknown fields are ignored. Malformed JSON, a wrong field type or another content type is `InvalidRequest` in the error shape below, not the framework's default |
 
@@ -153,7 +153,7 @@ The API never checks the card's status itself. If it rejected "already locked" o
 
 ### 4.3 Entitlement
 
-- Each partner (identified by `azp`) has a configured list of enabled corporates: `partner-app` → `CORP-1001`, `CORP-2002`. A client with the role but no partner entry gets 403.
+- Each partner (identified by `azp`) has a configured list of enabled corporates: `partner-app` → `CORP-1001`, `CORP-2002`. A client with the role but no partner entry gets 403 `CorporateNotEnabled`, the same answer as for a corporate that isn't enabled, so the response doesn't say which it was. Partner and corporate IDs are compared exactly.
 - Ownership: the card's `corporateId`, as returned by the card platform, must equal the requested `corporateId`. Both checks are needed; the allow-list alone would let a partner act on any card by naming one of its enabled corporates.
 - Unknown cards, other corporates' cards and cards with no corporate all get the same 404, so the API can't be used to find out which card numbers belong to the bank.
 
@@ -216,7 +216,7 @@ Downstream error bodies are never passed through to the partner or written to lo
 
 ## 6. Configuration
 
-Environment variables override the settings files. The variable name is the key with `:` replaced by `__`, for example `CardPlatform__BaseUrl`. All settings are validated at startup, so a missing or malformed value stops the app instead of failing the first request. Downstream URLs aren't set in the base settings file, so a production deployment that's missing one fails at startup instead of calling `localhost`.
+Environment variables override the settings files. The variable name is the key with `:` replaced by `__`, for example `CardPlatform__BaseUrl`. All settings are validated at startup, so a missing or malformed value stops the app instead of failing the first request. Downstream URLs and partners aren't set in the base settings file, so a production deployment that's missing one fails at startup instead of calling `localhost` or refusing every request.
 
 | Key | Local (Development) | Production (AKS) |
 |---|---|---|
@@ -266,7 +266,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | AUTH-08 | `GET /healthz` with no token | 200 | Fakes |
 | IN-01 | `X-Initiating-User` missing, empty after trimming, longer than 128 characters, or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes |
 | IN-02 | `X-Initiating-User` sent twice | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-03 | `corporateId` missing or longer than 64 characters | 400 `InvalidRequest`; no downstream call | Fakes |
+| IN-03 | `corporateId` missing, blank, longer than 64 characters or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes |
 | IN-04 | `encryptedPan` missing or longer than 2,048 characters | 400 `InvalidRequest`; no downstream call | Fakes |
 | IN-05 | Body isn't valid JSON, isn't a JSON object, has a field of the wrong type, or isn't sent as JSON | 400 `InvalidRequest`, in this API's error shape; no downstream call | Fakes |
 | ENT-01 | `corporateId` not enabled for the partner (`CORP-3003`), even with an undecryptable `encryptedPan` | 403 `CorporateNotEnabled`; no downstream call | Fakes |
@@ -301,6 +301,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | CFG-01 | The committed Development settings, with the private key supplied by the test (D14) | The app starts | Stubs |
 | CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes |
 | CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes |
+| CFG-04 | No partner is configured, or a client ID is blank or repeated, or a partner has no corporates, or a corporate is blank, too long, has a control character or is repeated | The app fails at startup with a message that names the setting | Fakes |
 
 ### 7.2 Writing the tests
 

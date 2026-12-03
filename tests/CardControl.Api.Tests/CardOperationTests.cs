@@ -49,6 +49,19 @@ public class CardOperationTests
         Assert.Equal("Active", (await GetCardAsync(factory, TestPans.LockedCardToken)).Status);
     }
 
+    [Fact]
+    [Trait("AC", "ENT-03")]
+    public async Task Lock_works_for_the_partners_second_enabled_corporate()
+    {
+        using var factory = new StubbedApiFactory();
+
+        using var response = await factory.SendAsync(
+            factory.RequestFor(TestPans.CorporateTwoActive) with { CorporateId = "CORP-2002" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Locked", (await GetCardAsync(factory, TestPans.CorporateTwoActiveCardToken)).Status);
+    }
+
     [Theory]
     [Trait("AC", "AUD-01")]
     [InlineData(CardRequest.LockRoute, TestPans.CorporateOneActive, TestPans.ActiveCardToken, "Lock")]

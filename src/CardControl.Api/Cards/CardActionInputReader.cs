@@ -39,9 +39,10 @@ public static class CardActionInputReader
         var initiatingUser = ReadInitiatingUser(request);
         var body = await ReadBodyAsync(request, cancellationToken);
 
-        // Compared exactly later on (ordinal), so not trimmed here.
-        if (string.IsNullOrWhiteSpace(body.CorporateId) || body.CorporateId.Length > MaxCorporateIdLength)
-            throw Invalid($"'corporateId' is required and must be at most {MaxCorporateIdLength} characters.");
+        // Compared exactly later on (ordinal), so not trimmed here. No control characters, because a rejected value
+        // is written to the security log and the console formatter doesn't escape a newline (design §4.7).
+        if (string.IsNullOrWhiteSpace(body.CorporateId) || body.CorporateId.Length > MaxCorporateIdLength || body.CorporateId.Any(char.IsControl))
+            throw Invalid($"'corporateId' is required, at most {MaxCorporateIdLength} characters, with no control characters.");
 
         if (string.IsNullOrEmpty(body.EncryptedPan) || body.EncryptedPan.Length > MaxEncryptedPanLength)
             throw Invalid($"'encryptedPan' is required and must be at most {MaxEncryptedPanLength} characters.");

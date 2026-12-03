@@ -65,6 +65,8 @@ public class InputValidationTests : IClassFixture<ApiFactory>
         { "empty", "" },
         { "blank", "   " },
         { "65 characters", new string('C', 65) },
+        { "control character", "CORP-1001\u0007" },
+        { "line break", "CORP-1001\r\nforged log line" },
     };
 
     [Theory]
@@ -171,18 +173,27 @@ public class InputValidationTests : IClassFixture<ApiFactory>
 
     [Fact]
     [Trait("AC", "IN-01")]
-    [Trait("AC", "IN-03")]
-    public async Task Values_at_the_length_limits_are_accepted()
+    public async Task Initiating_user_of_128_characters_after_trimming_is_accepted()
     {
         var request = _factory.RequestFor(TestPans.CorporateOneActive) with
         {
-            InitiatingUser = ["  " + new string('u', 128) + "  "], // 128 after trimming
-            CorporateId = new string('C', 64),
+            InitiatingUser = ["  " + new string('u', 128) + "  "],
         };
 
         using var response = await _factory.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    [Trait("AC", "IN-03")]
+    public async Task Corporate_id_of_64_characters_passes_validation()
+    {
+        // No partner has a 64-character corporate, so the request gets past validation and is then refused for
+        // that reason: 403, not the 400 that a 65-character value gets.
+        using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.CorporateOneActive) with { CorporateId = new string('C', 64) });
+
+        await response.IsProblemAsync(HttpStatusCode.Forbidden, "CorporateNotEnabled");
     }
 
     private void AssertNothingSentDownstream(string scenario) =>

@@ -7,6 +7,7 @@ public static class ErrorCodes
 {
     public const string Unauthorized = "Unauthorized";
     public const string Forbidden = "Forbidden";
+    public const string CorporateNotEnabled = "CorporateNotEnabled";
     public const string InvalidRequest = "InvalidRequest";
     public const string InvalidEncryptedPan = "InvalidEncryptedPan";
     public const string DownstreamError = "DownstreamError";

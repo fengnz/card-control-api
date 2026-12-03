@@ -54,19 +54,25 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
     [Trait("AC", "AUD-01")]
     public async Task Channel_and_user_come_from_the_token_and_the_header_never_from_the_body()
     {
-        var request = _factory.RequestFor(TestPans.CorporateOneActive);
-        request = request with
+        // A second configured partner, so that the channel is shown to follow the token and not a constant.
+        using var factory = new ApiFactory(new Dictionary<string, string?>
+        {
+            ["Partners:1:ClientId"] = "other-partner",
+            ["Partners:1:AllowedCorporates:0"] = "CORP-1001",
+        });
+        var encryptedPan = factory.EncryptPan(TestPans.CorporateOneActive);
+        var request = factory.RequestFor(TestPans.CorporateOneActive) with
         {
             InitiatingUser = ["jane.smith@acme.example"],
             RawBody = $$"""
-                {"corporateId":"CORP-1001","encryptedPan":"{{request.EncryptedPan}}","channel":"spoofed","initiatingUser":"spoofed"}
+                {"corporateId":"CORP-1001","encryptedPan":"{{encryptedPan}}","channel":"spoofed","initiatingUser":"spoofed"}
                 """,
         };
 
-        using var response = await _factory.SendAsync(request, new TokenSpec { AuthorizedParty = "other-partner" });
+        using var response = await factory.SendAsync(request, new TokenSpec { AuthorizedParty = "other-partner" });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var change = _factory.Downstream.Requests.Last();
+        var change = factory.Downstream.Requests.Last();
         Assert.Equal("jane.smith@acme.example", Field(change, "initiatingUser"));
         Assert.Equal("other-partner", Field(change, "channel"));
     }
