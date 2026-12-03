@@ -1,0 +1,5 @@
+# Store text as LF in the repository and check it out as LF on every OS.
+* text=auto eol=lf
+
+# Visual Studio writes solution files with CRLF. Git still stores them as LF.
+*.sln text eol=crlf
