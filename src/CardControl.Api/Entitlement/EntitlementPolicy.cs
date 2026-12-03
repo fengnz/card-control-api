@@ -27,7 +27,8 @@ public sealed class EntitlementPolicy
     public void EnsureEnabled(string partner, string corporateId)
     {
         if (!_enabled.TryGetValue(partner, out var corporates) || !corporates.Contains(corporateId))
-            throw new ApiException(StatusCodes.Status403Forbidden, ErrorCodes.CorporateNotEnabled, "The corporate isn't enabled for this partner");
+            throw new ApiException(
+                StatusCodes.Status403Forbidden, ErrorCodes.CorporateNotEnabled, "The corporate isn't enabled for this partner", isRejection: true);
     }
 
     /// <summary>

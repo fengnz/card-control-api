@@ -35,7 +35,8 @@ public sealed class JweDecryptor(JweKeyStore keys)
                                        or JsonException or ArgumentException)
         {
             // Deliberately not chained or logged: nothing about why it failed goes to the caller.
-            throw new ApiException(StatusCodes.Status400BadRequest, ErrorCodes.InvalidEncryptedPan, "The encrypted PAN can't be decrypted");
+            throw new ApiException(
+                StatusCodes.Status400BadRequest, ErrorCodes.InvalidEncryptedPan, "The encrypted PAN can't be decrypted", isRejection: true);
         }
     }
 

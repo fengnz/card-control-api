@@ -18,6 +18,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 const string IdentityProvider = "http://localhost:5090";
 const string Tokenisation = "http://localhost:5070";
@@ -28,6 +29,10 @@ const string ActivePan = "4111111111111111"; // CORP-1001, Active, ctok_8f3a1c2e
 const string ActiveCard = "ctok_8f3a1c2e9b7d4a01";
 const string LockedPan = "4242424242424242"; // CORP-1001, Locked, ctok_2b9e7f4c1a6d3e02
 const string LockedCard = "ctok_2b9e7f4c1a6d3e02";
+const string OtherCorporatePan = "4012888888881881"; // a CORP-2002 card
+const string NoCorporatePan = "4000000000003220"; // a card with no corporate
+const string UnknownPan = "4000000000000002"; // a valid number the card platform doesn't know
+const string NotEnabledPan = "4000002500003155"; // a CORP-3003 card: CORP-3003 is enabled for nobody
 
 var api = (Environment.GetEnvironmentVariable("SMOKE_API_URL") ?? "http://localhost:5100").TrimEnd('/');
 var starter = Path.Combine(RepoRoot(), "starter");
@@ -35,6 +40,8 @@ var publicKey = Path.Combine(".dev-keys", "bank-dev-1.public.pem"); // relative 
 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
 
 int passed = 0, failed = 0;
+var auditBaseline = 0; // how many lock and unlock attempts the card platform has recorded when the refused requests start
+var notFoundBodies = new List<string>();
 
 try
 {
@@ -80,6 +87,10 @@ try
 
     var activeJwe = await EncryptAsync(ActivePan);
     var lockedJwe = await EncryptAsync(LockedPan);
+    var otherCorporateJwe = await EncryptAsync(OtherCorporatePan);
+    var noCorporateJwe = await EncryptAsync(NoCorporatePan);
+    var unknownJwe = await EncryptAsync(UnknownPan);
+    var notEnabledJwe = await EncryptAsync(NotEnabledPan);
 
     // ---- The checks, in the order of design section 7.3 ----
     Console.WriteLine();
@@ -115,6 +126,29 @@ try
 
         return await AuditEntryAsync(LockedCard, "Unlock", "smoke.tester@acme.example");
     });
+
+    // From here on the card platform's audit trail must not grow: these requests are refused by this API.
+    auditBaseline = await AuditTotalAsync();
+
+    await CheckAsync($"Lock {OtherCorporatePan} (a CORP-2002 card) as CORP-1001: 404 CardNotFound, nothing changed", () =>
+        ExpectCardNotFoundAsync(partner, otherCorporateJwe));
+
+    await CheckAsync($"Lock {NoCorporatePan} (a card with no corporate) as CORP-1001: 404 CardNotFound, nothing changed", () =>
+        ExpectCardNotFoundAsync(partner, noCorporateJwe));
+
+    await CheckAsync($"Lock {UnknownPan} (not a seed card) as CORP-1001: 404 CardNotFound, nothing changed", () =>
+        ExpectCardNotFoundAsync(partner, unknownJwe));
+
+    await CheckAsync("The three CardNotFound responses are identical apart from traceId", () =>
+        Task.FromResult(notFoundBodies.Count == 3 && notFoundBodies.Distinct().Count() == 1
+            ? null
+            : notFoundBodies.Count != 3
+                ? "needs the three checks above to pass first"
+                : $"the bodies differ:{Environment.NewLine}        {string.Join($"{Environment.NewLine}        ", notFoundBodies)}"));
+
+    await CheckAsync($"Lock {NotEnabledPan} as CORP-3003 (enabled for nobody): 403 CorporateNotEnabled, nothing changed", async () =>
+        ExpectProblem(await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-3003", notEnabledJwe), HttpStatusCode.Forbidden, "CorporateNotEnabled")
+        ?? await AuditTotalIsAsync(auditBaseline));
 
     await CheckAsync("partner-readonly token (no role): 403 Forbidden, the card platform was not called", async () =>
         ExpectProblem(await CardCallAsync("lock", readOnly, "smoke.tester@acme.example", "CORP-1001", activeJwe), HttpStatusCode.Forbidden, "Forbidden")
@@ -257,6 +291,30 @@ async Task<ApiResponse> CardCallAsync(string action, string token, string? initi
 
     using var response = await http.SendAsync(request);
     return new ApiResponse(response.StatusCode, response.Content.Headers.ContentType?.MediaType, await response.Content.ReadAsStringAsync());
+}
+
+// Lock as CORP-1001 and expect the one answer for a card that isn't that corporate's. Its body is kept for comparison.
+async Task<string?> ExpectCardNotFoundAsync(string token, string jwe)
+{
+    var response = await CardCallAsync("lock", token, "smoke.tester@acme.example", "CORP-1001", jwe);
+    var problem = ExpectProblem(response, HttpStatusCode.NotFound, "CardNotFound");
+    if (problem is not null)
+        return problem;
+
+    var body = JsonNode.Parse(response.Body)!.AsObject();
+    body.Remove("traceId");
+    notFoundBodies.Add(body.ToJsonString());
+    return await AuditTotalIsAsync(auditBaseline);
+}
+
+// The total number of lock and unlock attempts the card platform has recorded, for every card.
+async Task<int> AuditTotalAsync() =>
+    JsonDocument.Parse(await http.GetStringAsync($"{CardPlatform}/admin/audit")).RootElement.GetArrayLength();
+
+async Task<string?> AuditTotalIsAsync(int expected)
+{
+    var total = await AuditTotalAsync();
+    return total == expected ? null : $"the card platform has {total} audit entries, expected {expected}: the request reached it";
 }
 
 async Task<JsonElement[]> AuditAsync(string cardToken)

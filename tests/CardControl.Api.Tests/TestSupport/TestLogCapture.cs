@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace CardControl.Api.Tests.TestSupport;
 
-public sealed record LogEntry(string Category, LogLevel Level, string Message, Exception? Exception);
+public sealed record LogEntry(string Category, LogLevel Level, EventId EventId, string Message, Exception? Exception);
 
 /// <summary>
 /// Records what the API logs so a test can check it, for example that a failure is logged and that a PAN isn't.
@@ -42,6 +42,6 @@ public sealed class TestLogCapture : ILoggerProvider
 
         public void Log<TState>(
             LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            owner.Add(new LogEntry(category, logLevel, formatter(state, exception), exception));
+            owner.Add(new LogEntry(category, logLevel, eventId, formatter(state, exception), exception));
     }
 }

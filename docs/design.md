@@ -161,7 +161,9 @@ The API never checks the card's status itself. If it rejected "already locked" o
 
 - Every lock and unlock call to the card platform includes `initiatingUser` (from `X-Initiating-User`) and `channel` (the token's `azp`).
 - The card platform is the system of record and records every attempt it receives, including rejected ones. It doesn't record its own 400s or injected 503s, so the API validates the initiating user before calling it.
-- Requests the API rejects itself (validation, entitlement) never reach the card platform, so the API logs them as security events with the partner, corporate, initiating user, reason and trace ID, and never the PAN.
+- Requests the API rejects itself (validation, decryption, the allow-list, the ownership check) never reach the card platform, so the API logs each one as a security event: a Warning with event ID 1001 `RequestRejected`, the partner, the reason (the error code and, for validation, the rule), the corporate, the initiating user, and the trace ID that is also in the error response. The corporate and the initiating user are logged only once they have passed validation, so a caller can't forge a log line with them; before that they appear as `-`. Never the PAN, the JWE or a value that failed validation.
+- Failures that come from a downstream service aren't security events of this kind: the card platform records its own decisions (409, 422) in its audit trail. Authentication and role failures (401, and 403 `Forbidden`) happen before this code runs and aren't covered by it.
+- Reading the card for the ownership check (`GET /cards/{cardToken}`) isn't recorded by the card platform, so a request that fails the check leaves nothing in its audit trail.
 
 ### 4.5 Logging
 
@@ -285,7 +287,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs |
 | OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs |
 | AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
-| AUD-02 | A request the API rejects (validation or entitlement) | No lock/unlock call; a security-event log entry with the partner, reason and trace ID | Fakes |
+| AUD-02 | A request the API rejects (validation, decryption, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service, isn't logged as a rejection | Fakes |
 | DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text | Stubs |
 | DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes |
 | DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry | Fakes |
@@ -343,7 +345,7 @@ The script grows with the delivery plan (§10): it's created in step 4, and each
 | 4000056655665556 | CORP-2002 | Cancelled | Lock as `CORP-2002` | 422 `CardCancelled` | 7 |
 | 4012888888881881 | CORP-2002 | Active | Lock as `CORP-2002` while the card platform returns 503 to every call (`PUT /admin/faults`), then clear the faults | 503 `DownstreamUnavailable` | 7 |
 
-From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
+From step 5 it also checks that the card platform's audit trail doesn't grow for any refused request, and that the three `CardNotFound` responses are identical apart from `traceId` (ENT-06). From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
 
 For trying single requests by hand, a `.http` file next to the API project holds the same calls; paste in a JWE from jwe-tool.
 
@@ -390,7 +392,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
 - [x] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
 - [x] 4a. OpenAPI document and Swagger UI, Development only (DOC-01, DOC-02). Added after step 3 was done, so it is numbered 4a and the step numbers in code comments and CLAUDE.md stay valid
-- [ ] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
+- [x] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
 - [ ] 6. JWE hardening (JWE-02 to JWE-04)
 - [ ] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
 - [ ] 8. PAN safety: `Pan` type and log-scan test (PAN)
@@ -416,3 +418,4 @@ Each step lands as one to three commits with the tests for its acceptance criter
 | D14 | 2026-12-04 | CFG-01 runs on the committed Development settings with only the JWE key replaced: the test generates a key and writes it to a temporary file outside the repository | The committed settings point at `starter/.dev-keys/`, which `keygen` creates and which isn't committed, so on a fresh clone the app correctly refuses to start with them (CFG-03). A temporary file keeps the real startup path (settings, validation, PEM loading) under test. Replacing the key store in memory was rejected: it would bypass that path and need test-only wiring around the validator |
 | D15 | 2026-12-04 | The API logs unexpected exceptions itself, in the exception handler that returns the 500 | .NET 10 doesn't log an exception that an `IExceptionHandler` has handled (confirmed: with the log call removed, nothing is logged), so without this a 500 would leave no trace. The response stays generic; the cause goes to the log only |
 | D16 | 2026-12-04 | The OpenAPI document comes from `Microsoft.AspNetCore.OpenApi` and the page from `Swashbuckle.AspNetCore.SwaggerUI`; both are mapped only in Development | .NET generates the document but ships no UI. The SwaggerUI package only serves the static page, so it stays a small dependency and Swashbuckle's generator isn't used. Development only keeps "`/healthz` is the only anonymous route" true everywhere else, and nothing in production describes or offers to call the API. The handlers read the header and body themselves (to return this API's own errors), so the document gets the header, body and responses from explicit metadata, and DOC-01 checks it so it can't drift from the code |
+| D17 | 2026-12-04 | A request the API refuses itself is logged as a security event where the request is handled, and an exception says explicitly that it is such a refusal (`ApiException.IsRejection`), instead of the status code deciding | A 409 or 422 from the card platform is also a 4xx, but the platform records that attempt in its own audit trail, so it must not be logged here as well. Only the four places where this API refuses a request (validation, decryption, the allow-list, ownership) set the flag. The log entry uses the same trace ID as the error response (`ProblemResults.TraceId`), so an operator can go from a partner's report to the entry |

@@ -9,6 +9,11 @@ namespace CardControl.Api.Errors;
 /// </summary>
 public static class ProblemResults
 {
+    /// <summary>
+    /// Identifies the request: in the error response and in every security event, so the two can be matched.
+    /// </summary>
+    public static string TraceId(HttpContext context) => Activity.Current?.Id ?? context.TraceIdentifier;
+
     public static IResult Create(HttpContext context, int statusCode, string code, string title, string? detail = null) =>
         Results.Problem(
             title: title,
@@ -17,6 +22,6 @@ public static class ProblemResults
             extensions: new Dictionary<string, object?>
             {
                 ["code"] = code,
-                ["traceId"] = Activity.Current?.Id ?? context.TraceIdentifier,
+                ["traceId"] = TraceId(context),
             });
 }

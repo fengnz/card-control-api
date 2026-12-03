@@ -1,5 +1,6 @@
 using CardControl.Api.Cards;
 using CardControl.Api.Documentation;
+using CardControl.Api.Errors;
 using CardControl.Api.Security;
 
 namespace CardControl.Api.Endpoints;
@@ -13,14 +14,14 @@ public static class CardEndpoints
             .WithTags("Cards")
             .DescribeCardRequest();
 
-        cards.MapPost("/lock", (HttpContext context, CardActionService service, CancellationToken cancellationToken) =>
-                HandleAsync(CardAction.Lock, context, service, cancellationToken))
+        cards.MapPost("/lock", (HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken) =>
+                HandleAsync(CardAction.Lock, context, service, events, cancellationToken))
             .WithName("LockCard")
             .WithSummary("Lock a card")
             .WithDescription("Decrypts the PAN, exchanges it for a card token and locks the card.")
             .DescribeCardResponses();
-        cards.MapPost("/unlock", (HttpContext context, CardActionService service, CancellationToken cancellationToken) =>
-                HandleAsync(CardAction.Unlock, context, service, cancellationToken))
+        cards.MapPost("/unlock", (HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken) =>
+                HandleAsync(CardAction.Unlock, context, service, events, cancellationToken))
             .WithName("UnlockCard")
             .WithSummary("Unlock a card")
             .WithDescription("Decrypts the PAN, exchanges it for a card token and unlocks the card.")
@@ -29,14 +30,23 @@ public static class CardEndpoints
     }
 
     private static async Task<IResult> HandleAsync(
-        CardAction action, HttpContext context, CardActionService service, CancellationToken cancellationToken)
+        CardAction action, HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken)
     {
-        var input = await CardActionInputReader.ReadAsync(context.Request, cancellationToken);
-
         // The fallback policy has already required a non-blank azp claim, so this is the partner's client ID.
         var partner = context.User.FindFirst(PartnerClaims.AuthorizedParty)!.Value;
 
-        var summary = await service.ExecuteAsync(action, input, partner, cancellationToken);
-        return Results.Ok(summary);
+        CardActionInput? input = null;
+        try
+        {
+            input = await CardActionInputReader.ReadAsync(context.Request, cancellationToken);
+            var summary = await service.ExecuteAsync(action, input, partner, cancellationToken);
+            return Results.Ok(summary);
+        }
+        catch (ApiException rejection) when (rejection.IsRejection)
+        {
+            // The exception handler still builds the response. This only records that the API refused the request.
+            events.Rejected(context, partner, rejection, input);
+            throw;
+        }
     }
 }

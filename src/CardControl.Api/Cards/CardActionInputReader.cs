@@ -82,5 +82,5 @@ public static class CardActionInputReader
     }
 
     private static ApiException Invalid(string detail) =>
-        new(StatusCodes.Status400BadRequest, ErrorCodes.InvalidRequest, "Invalid request", detail);
+        new(StatusCodes.Status400BadRequest, ErrorCodes.InvalidRequest, "Invalid request", detail, isRejection: true);
 }

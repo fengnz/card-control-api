@@ -22,6 +22,7 @@ public static class CardActionSetup
             client.BaseAddress = new Uri(provider.GetRequiredService<IOptions<CardPlatformSettings>>().Value.BaseUrl));
 
         services.AddScoped<CardActionService>();
+        services.AddSingleton<SecurityEvents>();
         return services;
     }
 }

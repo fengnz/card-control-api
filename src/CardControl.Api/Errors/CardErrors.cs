@@ -8,5 +8,5 @@ public static class CardErrors
     /// numbers belong to the bank (design D3).
     /// </summary>
     public static ApiException NotFound() =>
-        new(StatusCodes.Status404NotFound, ErrorCodes.CardNotFound, "Card not found");
+        new(StatusCodes.Status404NotFound, ErrorCodes.CardNotFound, "Card not found", isRejection: true);
 }
