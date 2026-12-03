@@ -70,6 +70,7 @@ public static class CardOperationDocs
             .ProducesApiProblem(StatusCodes.Status400BadRequest)
             .ProducesApiProblem(StatusCodes.Status401Unauthorized)
             .ProducesApiProblem(StatusCodes.Status403Forbidden)
+            .ProducesApiProblem(StatusCodes.Status404NotFound)
             .ProducesApiProblem(StatusCodes.Status500InternalServerError)
             .ProducesApiProblem(StatusCodes.Status502BadGateway);
 

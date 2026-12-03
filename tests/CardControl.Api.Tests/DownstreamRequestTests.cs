@@ -25,7 +25,7 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
     [Trait("AC", "OPS-01")]
     [InlineData(CardRequest.LockRoute, "lock")]
     [InlineData(CardRequest.UnlockRoute, "unlock")]
-    public async Task Request_is_tokenised_then_sent_with_the_trimmed_user_and_the_partner(string route, string action)
+    public async Task Request_is_tokenised_then_checked_then_sent_with_the_trimmed_user_and_the_partner(string route, string action)
     {
         var request = _factory.RequestFor(TestPans.CorporateOneActive, route) with { InitiatingUser = ["  jane.smith@acme.example\t "] };
 
@@ -40,6 +40,11 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
                 Assert.Equal(HttpMethod.Post, tokenise.Method);
                 Assert.Equal("/tokens", tokenise.Path);
                 Assert.Equal(TestPans.CorporateOneActive, Field(tokenise, "pan"));
+            },
+            read =>
+            {
+                Assert.Equal(HttpMethod.Get, read.Method);
+                Assert.Equal($"/cards/{FakeDownstream.CardToken}", read.Path);
             },
             change =>
             {
@@ -91,11 +96,12 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
         Assert.DoesNotContain(encryptedPan, responseBody);
 
         var sent = _factory.Downstream.Requests;
-        Assert.Equal(2, sent.Count);
+        Assert.Equal(3, sent.Count); // tokenise, read the card, change the card
         Assert.Contains(TestPans.CorporateOneActive, sent[0].Body);
-        Assert.DoesNotContain(TestPans.CorporateOneActive, sent[1].Body);
-        Assert.DoesNotContain(encryptedPan, sent[0].Body);
-        Assert.DoesNotContain(encryptedPan, sent[1].Body);
+        foreach (var call in sent)
+            Assert.DoesNotContain(encryptedPan, call.Body);
+        foreach (var call in sent.Skip(1))
+            Assert.DoesNotContain(TestPans.CorporateOneActive, call.Body);
     }
 
     [Fact]

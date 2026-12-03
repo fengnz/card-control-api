@@ -13,13 +13,19 @@ internal static class DownstreamErrors
     public static ApiException Unexpected() =>
         new(StatusCodes.Status502BadGateway, ErrorCodes.DownstreamError, "A downstream service returned an unexpected response");
 
-    /// <summary>Sends the request and reads a JSON body, turning every downstream failure into <see cref="Unexpected"/>.</summary>
-    public static async Task<T> ReadAsync<T>(Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sends the request and reads a JSON body, turning every downstream failure into <see cref="Unexpected"/>,
+    /// except a 404 when the caller says what that means (<paramref name="onNotFound"/>).
+    /// </summary>
+    public static async Task<T> ReadAsync<T>(
+        Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken, ApiException? onNotFound = null)
         where T : class
     {
         try
         {
             using var response = await send();
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound && onNotFound is not null)
+                throw onNotFound;
             if (!response.IsSuccessStatusCode)
                 throw Unexpected();
 

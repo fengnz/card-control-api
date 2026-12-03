@@ -29,4 +29,15 @@ public sealed class EntitlementPolicy
         if (!_enabled.TryGetValue(partner, out var corporates) || !corporates.Contains(corporateId))
             throw new ApiException(StatusCodes.Status403Forbidden, ErrorCodes.CorporateNotEnabled, "The corporate isn't enabled for this partner");
     }
+
+    /// <summary>
+    /// The card's corporate, as the card platform has it, must be the corporate the request named. A card with no
+    /// corporate never matches. The allow-list alone would let a partner act on any card by naming one of its own
+    /// corporates, so both checks are needed (design §4.3). Otherwise 404 <see cref="CardErrors.NotFound"/>.
+    /// </summary>
+    public void EnsureOwns(string? cardCorporateId, string requestedCorporateId)
+    {
+        if (cardCorporateId is null || !string.Equals(cardCorporateId, requestedCorporateId, StringComparison.Ordinal))
+            throw CardErrors.NotFound();
+    }
 }

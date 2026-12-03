@@ -13,9 +13,13 @@ public sealed record RecordedRequest(HttpMethod Method, string Path, string? Bod
 public sealed class FakeDownstream : HttpMessageHandler
 {
     public const string CardToken = "ctok_fake";
+    public const string DefaultCorporateId = "CORP-1001";
 
     private readonly Lock _gate = new();
     private readonly List<RecordedRequest> _requests = [];
+
+    /// <summary>The corporate the fake card platform says the card belongs to. <c>null</c> is a card with no corporate.</summary>
+    public string? CardCorporateId { get; set; } = DefaultCorporateId;
 
     /// <summary>Replaces the default answer. It runs after the request has been recorded.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage>? Respond { get; set; }
@@ -34,6 +38,7 @@ public sealed class FakeDownstream : HttpMessageHandler
         lock (_gate)
             _requests.Clear();
         Respond = null;
+        CardCorporateId = DefaultCorporateId;
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -49,22 +54,23 @@ public sealed class FakeDownstream : HttpMessageHandler
     public static HttpResponseMessage TokenResponse() => Json(new { cardToken = CardToken });
 
     /// <summary>What the card platform answers after a lock or unlock: the updated card.</summary>
-    public static HttpResponseMessage CardResponse(string status) => Json(new
+    public static HttpResponseMessage CardResponse(string status, string? corporateId = DefaultCorporateId) => Json(new
     {
         cardToken = CardToken,
-        corporateId = "CORP-1001",
+        corporateId,
         cardholderName = "Test Cardholder",
         maskedPan = "411111******1111",
         status,
         updatedAt = "2026-01-01T00:00:00+00:00",
     });
 
-    private static HttpResponseMessage HealthyAnswer(HttpRequestMessage request) =>
+    private HttpResponseMessage HealthyAnswer(HttpRequestMessage request) =>
         (request.Method.Method, request.RequestUri!.AbsolutePath) switch
         {
             ("POST", "/tokens") => TokenResponse(),
-            ("POST", $"/cards/{CardToken}/lock") => CardResponse("Locked"),
-            ("POST", $"/cards/{CardToken}/unlock") => CardResponse("Active"),
+            ("GET", $"/cards/{CardToken}") => CardResponse("Active", CardCorporateId),
+            ("POST", $"/cards/{CardToken}/lock") => CardResponse("Locked", CardCorporateId),
+            ("POST", $"/cards/{CardToken}/unlock") => CardResponse("Active", CardCorporateId),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
 

@@ -86,7 +86,11 @@ public class ConfigTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(
-            ["/gateway/tokenisation/tokens", $"/gateway/cards-platform/cards/{FakeDownstream.CardToken}/lock"],
+            [
+                "/gateway/tokenisation/tokens",
+                $"/gateway/cards-platform/cards/{FakeDownstream.CardToken}",
+                $"/gateway/cards-platform/cards/{FakeDownstream.CardToken}/lock",
+            ],
             factory.Downstream.Requests.Select(r => r.Path));
     }
 

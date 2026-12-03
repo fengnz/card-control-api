@@ -6,10 +6,8 @@ namespace CardControl.Api.Cards;
 
 /// <summary>Locks or unlocks a card for the partner: decrypt the PAN, exchange it for a card token, change the card.</summary>
 /// <remarks>
-/// Not here yet, by plan (design §10): the check that the card belongs to the corporate (step 5), the PAN format
-/// check (step 6), downstream error mapping, timeouts and retries (step 7), and the <c>Pan</c> type (step 8). Until
-/// the ownership check is in, a partner can act on any card by naming one of its own enabled corporates, so this
-/// API must not be exposed before step 5 is complete.
+/// Not here yet, by plan (design §10): the PAN format check (step 6), downstream error mapping, timeouts and retries
+/// (step 7), and the <c>Pan</c> type (step 8). Until those are done this API must not be exposed.
 /// </remarks>
 public sealed class CardActionService(
     EntitlementPolicy entitlement,
@@ -27,6 +25,11 @@ public sealed class CardActionService(
         // The PAN lives only in this method and is only sent to the tokenisation API. Never log it.
         var pan = decryptor.Decrypt(input.EncryptedPan);
         var cardToken = await tokenisation.TokeniseAsync(pan, cancellationToken);
+
+        // The allow-list says which corporates the partner may name. This says the card really belongs to the one it
+        // named. The platform doesn't audit a read, and a card that fails here is never changed.
+        var found = await cardPlatform.GetAsync(cardToken, cancellationToken);
+        entitlement.EnsureOwns(found.CorporateId, input.CorporateId);
 
         // The channel is the authenticated partner, taken from the token and not from anything the caller sent.
         var card = await cardPlatform.ChangeAsync(action, cardToken, input.InitiatingUser, partner, cancellationToken);

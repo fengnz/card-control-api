@@ -1,4 +1,5 @@
 using CardControl.Api.Cards;
+using CardControl.Api.Errors;
 
 namespace CardControl.Api.Downstream;
 
@@ -8,6 +9,16 @@ namespace CardControl.Api.Downstream;
 /// </summary>
 public sealed class CardPlatformClient(HttpClient http)
 {
+    /// <summary>
+    /// Reads the card. The platform doesn't record a read in its audit trail. An unknown card token is a 404
+    /// <see cref="CardErrors.NotFound"/>; any other failure is the stopgap 502 until step 7.
+    /// </summary>
+    public Task<CardPlatformCard> GetAsync(string cardToken, CancellationToken cancellationToken) =>
+        DownstreamErrors.ReadAsync<CardPlatformCard>(
+            () => http.GetAsync($"cards/{Uri.EscapeDataString(cardToken)}", cancellationToken),
+            cancellationToken,
+            onNotFound: CardErrors.NotFound());
+
     public async Task<CardPlatformCard> ChangeAsync(
         CardAction action, string cardToken, string initiatingUser, string channel, CancellationToken cancellationToken)
     {
@@ -25,5 +36,8 @@ public sealed class CardPlatformClient(HttpClient http)
     private sealed record ChangeRequest(string InitiatingUser, string Channel);
 }
 
-/// <summary>The card as the card platform returns it. Only what this API uses is read.</summary>
-public sealed record CardPlatformCard(string? Status, string? MaskedPan, DateTimeOffset? UpdatedAt);
+/// <summary>
+/// The card as the card platform returns it. Only what this API uses is read. <c>CorporateId</c> can be null: a card
+/// with no corporate belongs to nobody.
+/// </summary>
+public sealed record CardPlatformCard(string? Status, string? MaskedPan, DateTimeOffset? UpdatedAt, string? CorporateId = null);

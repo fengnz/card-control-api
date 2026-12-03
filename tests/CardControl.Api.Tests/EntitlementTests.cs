@@ -44,9 +44,55 @@ public class EntitlementTests : IClassFixture<ApiFactory>
     [InlineData("CORP-2002")]
     public async Task Each_enabled_corporate_passes_the_allow_list(string corporateId)
     {
+        _factory.Downstream.CardCorporateId = corporateId; // the card belongs to the corporate that is named
         using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.CorporateOneActive) with { CorporateId = corporateId });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    // ---- ENT-03, ENT-04, ENT-05: the card isn't the named corporate's (fakes, the exact cases) ----
+
+    [Theory]
+    [Trait("AC", "ENT-03")]
+    [InlineData("CORP-2002")] // another corporate of the same partner
+    [InlineData("CORP-3003")] // a corporate that isn't the partner's at all
+    [InlineData("corp-1001")] // compared exactly: case matters
+    [InlineData("CORP-1001 ")] // and so does a trailing space
+    public async Task Card_of_another_corporate_is_not_found_and_is_not_changed(string cardCorporate)
+    {
+        _factory.Downstream.CardCorporateId = cardCorporate;
+
+        using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.CorporateOneActive));
+
+        var body = await response.IsProblemAsync(HttpStatusCode.NotFound, "CardNotFound");
+        Assert.DoesNotContain(cardCorporate.Trim(), body); // nothing about the card's real corporate
+        AssertCardWasReadButNeverChanged();
+    }
+
+    [Fact]
+    [Trait("AC", "ENT-04")]
+    public async Task Card_with_no_corporate_is_not_found_and_is_not_changed()
+    {
+        _factory.Downstream.CardCorporateId = null;
+
+        using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.NoCorporate));
+
+        await response.IsProblemAsync(HttpStatusCode.NotFound, "CardNotFound");
+        AssertCardWasReadButNeverChanged();
+    }
+
+    [Fact]
+    [Trait("AC", "ENT-05")]
+    public async Task Card_the_platform_does_not_know_is_not_found()
+    {
+        _factory.Downstream.Respond = request => request.Method == HttpMethod.Get
+            ? new HttpResponseMessage(HttpStatusCode.NotFound)
+            : FakeDownstream.TokenResponse();
+
+        using var response = await _factory.SendAsync(_factory.RequestFor(TestPans.UnknownToThePlatform));
+
+        await response.IsProblemAsync(HttpStatusCode.NotFound, "CardNotFound");
+        AssertCardWasReadButNeverChanged();
     }
 
     // ---- ENT-02: the partner isn't configured ----
@@ -66,4 +112,10 @@ public class EntitlementTests : IClassFixture<ApiFactory>
         await response.IsProblemAsync(HttpStatusCode.Forbidden, "CorporateNotEnabled");
         Assert.Empty(_factory.Downstream.Requests);
     }
+
+    /// <summary>The PAN was tokenised and the card read, and then nothing else: no lock or unlock was sent.</summary>
+    private void AssertCardWasReadButNeverChanged() =>
+        Assert.Equal(
+            [("POST", "/tokens"), ("GET", $"/cards/{FakeDownstream.CardToken}")],
+            _factory.Downstream.Requests.Select(r => (r.Method.Method, r.Path)));
 }
