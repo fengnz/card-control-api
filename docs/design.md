@@ -325,6 +325,8 @@ It expects the identity provider and both stubs to be running from `starter/` as
 3. Encrypts each PAN by running jwe-tool with `starter/.dev-keys/bank-dev-1.public.pem`, as the partner would.
 4. Calls the API, and checks the card platform's audit trail where a row expects an audit entry.
 
+Set `SMOKE_API_URL` if the API isn't on port 5100. The exit code is 0 when every check passes, 1 when a check fails, and 2 when it can't run (a service is down, the dev key is missing, or setup failed); in that case it says what to start. The script resets both stubs first, so it can be run repeatedly.
+
 The script grows with the delivery plan (§10): it's created in step 4, and each later step adds its rows. Rows run in the order shown. While it runs, watch the API's console output: none of these PANs should appear.
 
 | PAN | Card's corporate | Seed status | Request | Expected | From step |
@@ -385,7 +387,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 1. Setup: starter kit in `starter/`; ignore `.dev-keys/`; solution, API and test projects; `/healthz` (CFG-01)
 - [x] 2. This design doc
 - [x] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
-- [ ] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
+- [x] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
 - [x] 4a. OpenAPI document and Swagger UI, Development only (DOC-01, DOC-02). Added after step 3 was done, so it is numbered 4a and the step numbers in code comments and CLAUDE.md stay valid
 - [ ] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
 - [ ] 6. JWE hardening (JWE-02 to JWE-04)
