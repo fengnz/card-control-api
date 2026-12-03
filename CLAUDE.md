@@ -4,7 +4,7 @@ Brief: starter/candidate-brief.md. Stub APIs and seed data: starter/README.md.
 Design (source of truth): docs/design.md. It defines the API contract, error codes, security rules, acceptance criteria (IDs like ENT-03) and the delivery plan (§10).
 
 ## Stack
-- C# / .NET 10, ASP.NET Core. Local ports: IdP 5090, tokenisation 5070, card platform 5080.
+- C# / .NET 10, ASP.NET Core. Local ports: IdP 5090, tokenisation 5070, card platform 5080, this API 5100.
 
 ## Rules
 - Never log, echo or return a PAN or the PAN JWE, including in exceptions and error bodies.
