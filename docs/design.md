@@ -1,0 +1,396 @@
+# Card Control API – Design
+
+**Status:** Draft · **Last updated:** 2026-12-03
+
+## 1. Scope
+
+The first slice of the bank's partner-facing Card Control API: an external partner locks or unlocks a corporate card on behalf of one of its users.
+
+- **In scope:** lock and unlock endpoints, partner authentication and authorisation, PAN decryption, entitlement, passing the initiating user to the card platform's audit trail, automated tests.
+- **Out of scope:** other card operations (status, cancel), storage in this API, rate limiting, deployment manifests (see §9).
+- The starter kit (mock identity provider, tokenisation stub, card platform stub, jwe-tool) lives unchanged in `starter/`, as its README asks. This API and its tests live alongside it in `src/` and `tests/`.
+
+## 2. API contract
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `POST` | `/v1/cards/lock` | Bearer token with `CardControl.Write` | Lock a card |
+| `POST` | `/v1/cards/unlock` | Bearer token with `CardControl.Write` | Unlock a card |
+| `GET` | `/healthz` | Anonymous | Liveness probe |
+
+### Request
+
+```http
+POST /v1/cards/lock
+Authorization: Bearer <access token>
+X-Initiating-User: jane.smith@acme.example
+Content-Type: application/json
+
+{ "corporateId": "CORP-1001", "encryptedPan": "<compact JWE>" }
+```
+
+| Input | Rules |
+|---|---|
+| `X-Initiating-User` header | Required, exactly once; trimmed; 1–128 characters; no control characters |
+| `corporateId` | Required; at most 64 characters; compared exactly (ordinal) |
+| `encryptedPan` | Required; compact JWE; at most 2,048 characters |
+
+The encrypted PAN goes in the body, never in the URL, because URLs end up in access logs. A request with more than one `X-Initiating-User` header is rejected: ASP.NET Core would otherwise join the values (`alice,bob`) and that string would reach the audit trail.
+
+### Success: `200 OK`
+
+```json
+{ "status": "Locked", "maskedPan": "411111******1111", "updatedAt": "2026-12-03T08:15:00+00:00" }
+```
+
+The card token and cardholder name are deliberately not returned. The partner doesn't need them, and the card token is an internal identifier.
+
+### Errors
+
+Every error, including 401 and 403, is an RFC 9457 Problem Details object with a machine-readable `code` and a `traceId`, matching the style of the downstream services:
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+  "title": "Card not found",
+  "status": 404,
+  "code": "CardNotFound",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+}
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `InvalidRequest` | A header or body field is missing or invalid |
+| 400 | `InvalidEncryptedPan` | The JWE can't be decrypted (one response for every cause) |
+| 400 | `InvalidPan` | The decrypted value isn't a valid card number |
+| 401 | `Unauthorized` | Token missing, invalid, expired or issued for another audience |
+| 403 | `Forbidden` | Token doesn't carry `CardControl.Write` |
+| 403 | `CorporateNotEnabled` | The corporate isn't enabled for this partner |
+| 404 | `CardNotFound` | Unknown card, another corporate's card, or a card with no corporate |
+| 409 | `CardAlreadyLocked` | Lock requested on a locked card |
+| 409 | `CardNotLocked` | Unlock requested on a card that isn't locked |
+| 422 | `CardCancelled` | Any change to a cancelled card |
+| 500 | `InternalError` | Unexpected failure in this API |
+| 502 | `DownstreamError` | A downstream service returned something unexpected |
+| 503 | `DownstreamUnavailable` | A downstream service is unavailable |
+| 504 | `DownstreamTimeout` | A downstream service didn't respond in time. For lock and unlock, the outcome is unknown |
+
+A repeated lock or unlock returns 409, not 200 (see the open questions in §8). This makes retries safe for the partner: after a 5xx, a retry either succeeds or returns 409, which means the card is already in the requested state.
+
+## 3. Request flow
+
+Lock is shown; unlock differs only in the final call.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Partner
+    participant A as Card Control API
+    participant T as Tokenisation API
+    participant C as Card platform
+    P->>A: POST /v1/cards/lock (token, X-Initiating-User, corporateId, encryptedPan)
+    A->>A: Check token, role, input and allow-list
+    A->>A: Decrypt JWE to PAN
+    A->>T: POST /tokens (PAN)
+    T-->>A: cardToken
+    A->>C: GET /cards/{cardToken}
+    C-->>A: Card (corporateId, status)
+    A->>A: Ownership check
+    A->>C: POST /cards/{cardToken}/lock (initiatingUser, channel)
+    C-->>A: Updated card, or 409 / 422
+    A-->>P: 200 card summary, or Problem Details
+```
+
+1. **Authenticate and authorise** (framework): validate the token and require `CardControl.Write`.
+2. **Validate input** against the rules in §2 → 400 `InvalidRequest`.
+3. **Check the allow-list:** the partner (the token's `azp`) must be configured, and `corporateId` must be one of its enabled corporates → 403 `CorporateNotEnabled`. This runs before decryption and before any downstream call, because it's cheap and needs no card data.
+4. **Decrypt the JWE** → 400 `InvalidEncryptedPan` on any failure.
+5. **Check the PAN format:** 12–19 ASCII digits → 400 `InvalidPan`. The Luhn check is left to the tokenisation API.
+6. **Tokenise** the PAN. The PAN isn't used after this step.
+7. **Get the card and check ownership:** the card's `corporateId` must equal the requested `corporateId`. A card with no corporate never matches → 404 `CardNotFound`.
+8. **Lock or unlock,** sending `initiatingUser` (from the header) and `channel` (the token's `azp`). The card platform decides whether the change is allowed; the API maps its response (§5).
+
+The API never checks the card's status itself. If it rejected "already locked" or "cancelled" on its own, those attempts would never reach the card platform's audit trail.
+
+## 4. Security
+
+### 4.1 Authentication and authorisation
+
+- JWT bearer authentication using the identity provider's discovery document. Signing keys come from its JWKS and refresh automatically (the mock identity provider creates a new key every time it starts).
+- Checked: signature (RS256 only), issuer, audience `api://card-control`, expiry and not-before, with a **clock skew of 30 seconds**. The default of 5 minutes would accept tokens up to 5 minutes after they expire.
+- `CardControl.Write` (from the `roles` claim) is required by the **fallback authorisation policy**, so every endpoint is protected unless it's explicitly marked anonymous. Only `/healthz` is.
+- `RequireHttpsMetadata` is turned off only in Development, because the mock identity provider uses plain HTTP.
+- Missing or invalid token → 401. Valid token without the role, or without the `azp` claim that identifies the partner → 403.
+
+### 4.2 PAN protection
+
+**Decryption rules** (compact JWE, RFC 7516):
+
+- Exactly five base64url parts. The protected header must have `alg` = `RSA-OAEP-256`, `enc` = `A256GCM` and a `kid` that matches a configured key. Headers containing `zip` or `crit` are rejected.
+- The decrypted content key must be 32 bytes, the IV 12 bytes and the tag 16 bytes. The additional authenticated data is the encoded protected header exactly as received.
+- Every failure returns the same 400 `InvalidEncryptedPan` with no detail, so error responses can't be used to probe the key.
+- Implemented with .NET's `RSA` (OAEP with SHA-256) and `AesGcm` (decision D2).
+
+**Handling the PAN:**
+
+- The decrypted PAN is held in a `Pan` type whose `ToString()` returns only a masked value (`************1111`). Logging the object, or a record that contains it, can't reveal the number.
+- The PAN is never parsed as a number: .NET puts the input value into number-parsing exception messages, which end up in logs.
+- It's never logged, returned or stored; it's only sent to the tokenisation API.
+- The content key and decrypted bytes are wiped with `CryptographicOperations.ZeroMemory` as soon as they've been used, as the starter's jwe-tool does. The PAN string itself can't be wiped in .NET, so it's kept only until the tokenisation call.
+- No request or response bodies are logged, and IdentityModel's `ShowPII` stays off.
+
+**Keys** are looked up by `kid`, so a new key can be added before an old one is retired. Locally the private key is the PEM file that jwe-tool creates in `starter/.dev-keys/` (ignored by git). In production it would live in Azure Key Vault, ideally with Key Vault unwrapping the content key (RSA-OAEP-256) so the private key never leaves it.
+
+### 4.3 Entitlement
+
+- Each partner (identified by `azp`) has a configured list of enabled corporates: `partner-app` → `CORP-1001`, `CORP-2002`. A client with the role but no partner entry gets 403.
+- Ownership: the card's `corporateId`, as returned by the card platform, must equal the requested `corporateId`. Both checks are needed; the allow-list alone would let a partner act on any card by naming one of its enabled corporates.
+- Unknown cards, other corporates' cards and cards with no corporate all get the same 404, so the API can't be used to find out which card numbers belong to the bank.
+
+### 4.4 Audit
+
+- Every lock and unlock call to the card platform includes `initiatingUser` (from `X-Initiating-User`) and `channel` (the token's `azp`).
+- The card platform is the system of record and records every attempt it receives, including rejected ones. It doesn't record its own 400s or injected 503s, so the API validates the initiating user before calling it.
+- Requests the API rejects itself (validation, entitlement) never reach the card platform, so the API logs them as security events with the partner, corporate, initiating user, reason and trace ID, and never the PAN.
+
+### 4.5 Logging
+
+| Logged | Never logged |
+|---|---|
+| Trace ID, partner, corporate ID, initiating user, card token, action, outcome, downstream status and recognised error code | PAN, JWE, access token, request and response bodies (ours and the downstream services'), unrecognised downstream error codes |
+
+### 4.6 Transport
+
+- Partner → API: TLS, ending at the AKS ingress or API gateway. Locally the API can serve HTTPS with the ASP.NET Core development certificate. There's no HTTP-to-HTTPS redirect: by the time a redirect is sent, the token has already gone over plain HTTP.
+- API → downstream services and identity provider: plain HTTP locally, as provided by the starter kit. In production the service mesh provides mTLS, and Entra ID uses HTTPS.
+- Certificate validation is never turned off.
+
+### 4.7 Threats and mitigations
+
+| Threat | Mitigation |
+|---|---|
+| Forged, expired or misdirected token | Signature checked against the JWKS (RS256 only); issuer, audience and expiry checks; 30-second skew |
+| Client without the role | Fallback policy → 403 |
+| Partner acts on another corporate's card | Per-partner allow-list plus ownership check |
+| Finding out which card numbers exist | Same 404 for unknown, not-yours and no-corporate cards |
+| PAN leaks into logs or errors | `Pan` type, no body logging (including downstream responses), generic error details, log-scan test |
+| Tampered JWE or substituted algorithm | Strict `alg`/`enc`/`kid` checks, AES-GCM tag check, one generic 400 |
+| Abusing the cost of RSA decryption | Authenticate and check the allow-list before decrypting; cap the JWE length |
+| Log injection through `X-Initiating-User` | Reject control characters; structured logging only |
+| Replay of a captured request | Accepted for v1: lock and unlock only set a state, and TLS plus short token lifetimes limit exposure. Future: nonce or `jti` checks |
+| The card moves to another corporate between the ownership check and the lock | Accepted for v1: reassignment is rare and the window is very short. A conditional lock on the card platform would close it |
+
+## 5. Downstream integration
+
+| Call | Downstream result | API response |
+|---|---|---|
+| `POST /tokens` | 200 | Continue |
+| `POST /tokens` | 400 `InvalidPan` | 400 `InvalidPan` |
+| `GET /cards/{cardToken}` | 200 and the corporate matches | Continue |
+| `GET /cards/{cardToken}` | 200 with another or no corporate, or 404 | 404 `CardNotFound` |
+| `POST /cards/{cardToken}/lock` or `/unlock` | 200 | 200 with the card summary |
+| `POST /cards/{cardToken}/lock` or `/unlock` | 404, 409 or 422 | Same status and `code` |
+| `POST /cards/{cardToken}/lock` or `/unlock` | 400 `InvalidRequest` | 500 `InternalError`: the API validates input first, so this is a bug |
+| Any | 503 or connection failure | 503 `DownstreamUnavailable` |
+| Any | Timeout | 504 `DownstreamTimeout` |
+| Any | Any other or unreadable response | 502 `DownstreamError` |
+
+Downstream error bodies are never passed through to the partner or written to logs. Only the status and a recognised `code` are logged; any other code is logged as `Unrecognised`. The tokenisation API is the one service that receives the PAN, so an error that echoed it must not reach the logs.
+
+**Timeouts and retries**
+
+- Each attempt has a timeout from configuration (tokenisation 3 s, card platform 5 s), and all downstream calls for one partner request share an overall budget of 10 s. The `HttpClient` default of 100 s is far too long, and the card platform's fault injection can add up to 120 s.
+- Only idempotent calls are retried: `POST /tokens` (the same PAN always gets the same token) and `GET /cards/{cardToken}`. At most one retry, with backoff, on 503, timeouts and connection failures.
+- **Lock and unlock are never retried automatically.** In general the API can't tell whether a timed-out attempt was applied, and every attempt adds an audit entry. (The stub injects its faults before applying a change, but a real platform gives no such guarantee.) The partner can retry instead (§2).
+
+## 6. Configuration
+
+Environment variables override the settings files. The variable name is the key with `:` replaced by `__`, for example `CardPlatform__BaseUrl`. All settings are validated at startup, so a missing or malformed value stops the app instead of failing the first request. Downstream URLs aren't set in the base settings file, so a production deployment that's missing one fails at startup instead of calling `localhost`.
+
+| Key | Local (Development) | Production (AKS) |
+|---|---|---|
+| `Authentication:Authority` | `http://localhost:5090` | Entra ID: `https://login.microsoftonline.com/{tenant}/v2.0` |
+| `Authentication:Audience` | `api://card-control` | The API's App ID URI |
+| `Authentication:ClockSkew` | `00:00:30` | `00:00:30` |
+| `Tokenisation:BaseUrl` | `http://localhost:5070/` | In-cluster service URL |
+| `Tokenisation:Timeout` | `00:00:03` | `00:00:03` |
+| `CardPlatform:BaseUrl` | `http://localhost:5080/` | In-cluster service URL |
+| `CardPlatform:Timeout` | `00:00:05` | `00:00:05` |
+| `Downstream:RequestBudget` | `00:00:10` | `00:00:10` |
+| `Partners:0:ClientId` | `partner-app` | Per partner |
+| `Partners:0:AllowedCorporates` | `CORP-1001`, `CORP-2002` | Per partner |
+| `Jwe:Keys:0:Kid` | `bank-dev-1` | Current key ID |
+| `Jwe:Keys:0:PrivateKeyPath` | `../../starter/.dev-keys/bank-dev-1.private.pem` | Replaced by Key Vault (§4.2) |
+
+Base URLs must end with `/`, and request paths must not start with `/`. Otherwise part of the base path is silently dropped when the two are combined.
+
+Relative file paths are resolved against the API's content root. Under `dotnet run --project src/CardControl.Api`, that's the project folder, so the local key path points back to the key jwe-tool created in `starter/`.
+
+## 7. Testing and acceptance criteria
+
+| Layer | Covers | How |
+|---|---|---|
+| Unit | JWE decryption, PAN rules, entitlement, error mapping, `Pan` masking | xUnit |
+| Integration with the real stubs | Main flows: success, entitlement with the seed cards, the audit trail, the card platform's 404, 409 and 422, injected 503s | `WebApplicationFactory` hosts the API and both stubs in the test process; the API's HTTP clients are routed to the stubs' in-memory servers |
+| Integration with fakes | What the stubs can't produce precisely: timeouts, unexpected or unreadable responses, a 400 from the card platform, retries | A fake `HttpMessageHandler` |
+| Smoke | The whole system as separate processes, including the real identity provider and jwe-tool | `dotnet run scripts/smoke.cs` against the running services (§7.3); not part of `dotnet test` |
+
+Integration tests use tokens signed with a test key instead of the mock identity provider, generate their own JWE keys, and scan logs with `FakeLogCollector`. So `dotnet test` needs no running services, no `.dev-keys/` and no network access.
+
+To host the stubs, the test project references `starter/tokenisation-stub` and `starter/card-platform-stub` with an alias (for example `Aliases="CardPlatformStub"`), because each stub declares `Program` and its other public types in the global namespace. Every test gets fresh stub instances, so the seed data starts clean, and fault injection uses the card platform's own `PUT /admin/faults`. The starter kit itself isn't modified.
+
+### 7.1 Acceptance criteria
+
+Each criterion is one testable statement, and every criterion has at least one automated test that carries its ID (§7.2). **Layer** says where the test runs: **Unit** (no host), **Stubs** (the API plus the real tokenisation and card platform stubs, in the test process) or **Fakes** (the API with a fake `HttpMessageHandler`). Card numbers refer to the seed cards in §7.3.
+
+| ID | Given / when | Then | Layer |
+|---|---|---|---|
+| AUTH-01 | No `Authorization` header | 401 `Unauthorized` with `WWW-Authenticate: Bearer`; no downstream call | Fakes |
+| AUTH-02 | Token signed with an unknown key, or with an `alg` other than RS256 (including `none`) | 401 `Unauthorized`; no downstream call | Fakes |
+| AUTH-03 | Token with the wrong issuer, or for audience `api://other-api` | 401 `Unauthorized` | Fakes |
+| AUTH-04 | Token that expired 60 seconds ago | 401 `Unauthorized` | Fakes |
+| AUTH-05 | Token that expired 10 seconds ago (inside the 30-second skew) | Accepted; the request succeeds | Fakes |
+| AUTH-06 | Valid token without `CardControl.Write` | 403 `Forbidden`; no downstream call | Fakes |
+| AUTH-07 | Valid token with the role but no `azp` | 403 `Forbidden`; no downstream call | Fakes |
+| AUTH-08 | `GET /healthz` with no token | 200 | Fakes |
+| IN-01 | `X-Initiating-User` missing, empty after trimming, longer than 128 characters, or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes |
+| IN-02 | `X-Initiating-User` sent twice | 400 `InvalidRequest`; no downstream call | Fakes |
+| IN-03 | `corporateId` missing or longer than 64 characters | 400 `InvalidRequest`; no downstream call | Fakes |
+| IN-04 | `encryptedPan` missing or longer than 2,048 characters | 400 `InvalidRequest`; no downstream call | Fakes |
+| IN-05 | Body isn't valid JSON | 400 `InvalidRequest` | Fakes |
+| ENT-01 | `corporateId` not enabled for the partner (`CORP-3003`), even with an undecryptable `encryptedPan` | 403 `CorporateNotEnabled`; no downstream call | Fakes |
+| ENT-02 | The token's `azp` isn't a configured partner | 403 `CorporateNotEnabled`; no downstream call | Fakes |
+| ENT-03 | 4012888888881881 (a `CORP-2002` card) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs |
+| ENT-04 | 4000000000003220 (no corporate) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs |
+| ENT-05 | 4000000000000002 (a valid number the card platform doesn't know) | 404 `CardNotFound` | Stubs |
+| ENT-06 | The responses from ENT-03, ENT-04 and ENT-05 | Identical apart from `traceId` | Stubs |
+| JWE-01 | A JWE built the way jwe-tool builds it, with a configured `kid` | Decrypts to the original PAN | Unit |
+| JWE-02 | Each of: wrong `alg`; wrong `enc`; unknown or missing `kid`; a `zip` or `crit` header; encrypted with another public key; any part tampered with; not five parts; invalid base64url | 400 `InvalidEncryptedPan`; all responses identical apart from `traceId` | Unit, Fakes |
+| JWE-03 | The decrypted value isn't 12–19 ASCII digits | 400 `InvalidPan` | Unit, Fakes |
+| JWE-04 | 4111111111111112 (fails the tokeniser's Luhn check) | 400 `InvalidPan` | Stubs |
+| OPS-01 | Lock 4111111111111111 as `CORP-1001` | 200 with `status` `Locked`, `maskedPan` and `updatedAt`; no `cardToken` or `cardholderName` in the body | Stubs |
+| OPS-02 | Unlock 4242424242424242 as `CORP-1001` | 200 with `status` `Active` | Stubs |
+| OPS-03 | Lock 4242424242424242 (already locked) | 409 `CardAlreadyLocked`; the attempt is in the card platform's audit trail | Stubs |
+| OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs |
+| OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs |
+| AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
+| AUD-02 | A request the API rejects (validation or entitlement) | No lock/unlock call; a security-event log entry with the partner, reason and trace ID | Fakes |
+| DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text | Stubs |
+| DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes |
+| DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry | Fakes |
+| DS-04 | A downstream call doesn't respond within its timeout | 504 `DownstreamTimeout` | Fakes |
+| DS-05 | A downstream service returns an unexpected status or an unreadable body | 502 `DownstreamError` | Fakes |
+| DS-06 | The card platform returns 400 to a lock or unlock | 500 `InternalError` | Fakes |
+| DS-07 | The tokeniser returns an error whose body contains the PAN | The PAN appears in neither the response nor the logs | Fakes |
+| PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes |
+| PAN-02 | `Pan.ToString()`, string interpolation, and a record containing a `Pan` | Only the last four digits are visible | Unit |
+| ERR-01 | Any error response, including 401 and 403 | `application/problem+json` with `status`, `code` and `traceId` | Fakes |
+| CFG-01 | The committed Development settings | The app starts | Stubs |
+| CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes |
+| CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes |
+
+### 7.2 Writing the tests
+
+- Tag each test with the criteria it covers, for example `[Trait("AC", "ENT-03")]`, and name it after the behaviour, for example `Lock_returns_404_when_card_belongs_to_another_corporate`.
+- Tokens are signed with a test RSA key and carry the same claims as the mock identity provider: `iss` `http://localhost:5090`, `aud` `api://card-control`, `azp` `partner-app`, `roles` `["CardControl.Write"]`, `iat`, `nbf` and `exp`. Expired tokens are signed with past times; tests never wait.
+- JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2).
+- The partner is `partner-app`, enabled for `CORP-1001` and `CORP-2002`. The seed cards are in §7.3.
+- "No downstream call" is asserted from the fake handler's recorded requests, or from the card platform's audit trail when using the real stubs.
+- Timeouts are tested with short configured timeouts and a fake that never responds.
+- `dotnet test` must pass on a fresh clone: no running services, no `.dev-keys/`, no network access and no sleeps.
+
+### 7.3 Smoke test
+
+`scripts/smoke.cs` runs these checks against the real services, prints a pass or fail line for each, and exits non-zero if any fail. It's a .NET file-based app like jwe-tool, so it needs only the .NET 10 SDK, on Windows, macOS or Linux, with no bash or jq.
+
+It expects the identity provider and both stubs to be running from `starter/` as its README describes, the API to be running, and the dev key pair to be in `starter/.dev-keys/`. It then:
+
+1. Resets both stubs with `POST /admin/reset`.
+2. Gets tokens from the identity provider.
+3. Encrypts each PAN by running jwe-tool with `starter/.dev-keys/bank-dev-1.public.pem`, as the partner would.
+4. Calls the API, and checks the card platform's audit trail where a row expects an audit entry.
+
+The script grows with the delivery plan (§10): it's created in step 4, and each later step adds its rows. Rows run in the order shown. While it runs, watch the API's console output: none of these PANs should appear.
+
+| PAN | Card's corporate | Seed status | Request | Expected | From step |
+|---|---|---|---|---|---|
+| 4111111111111111 | CORP-1001 | Active | Lock as `CORP-1001` | 200, and an audit entry with the initiating user | 4 |
+| 4242424242424242 | CORP-1001 | Locked | Lock as `CORP-1001` | 409 `CardAlreadyLocked`, and an audit entry | 7 |
+| 4242424242424242 | CORP-1001 | Locked | Unlock as `CORP-1001` | 200 | 4 |
+| 4012888888881881 | CORP-2002 | Active | Lock as `CORP-1001` | 404 `CardNotFound` | 5 |
+| 4000000000003220 | None | Active | Lock as `CORP-1001` | 404 `CardNotFound` | 5 |
+| 4000000000000002 | – | Not a seed card | Lock as `CORP-1001` | 404 `CardNotFound` | 5 |
+| 4000002500003155 | CORP-3003 | Active | Lock as `CORP-3003` | 403 `CorporateNotEnabled` | 5 |
+| 4111111111111112 | – | Fails the Luhn check | Lock as `CORP-1001` | 400 `InvalidPan` | 6 |
+| 4000056655665556 | CORP-2002 | Cancelled | Lock as `CORP-2002` | 422 `CardCancelled` | 7 |
+| 4012888888881881 | CORP-2002 | Active | Lock as `CORP-2002` while the card platform returns 503 to every call (`PUT /admin/faults`), then clear the faults | 503 `DownstreamUnavailable` | 7 |
+
+From step 4 the script also uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
+
+For trying single requests by hand, a `.http` file next to the API project holds the same calls; paste in a JWE from jwe-tool.
+
+## 8. Assumptions and open questions
+
+**Assumptions**
+
+1. There is one partner today (`partner-app`), enabled for `CORP-1001` and `CORP-2002`. Configuration is keyed by client ID, so more partners can be added.
+2. `X-Initiating-User` is an opaque ID asserted by the authenticated partner. The API checks its shape but can't verify it.
+3. `corporateId` is an opaque, case-sensitive identifier.
+4. The card platform is the source of truth for card state and the audit trail.
+5. TLS for partner traffic ends at the ingress; service-to-service traffic is protected by the mesh's mTLS.
+6. The partner can handle Problem Details, and the `code` values are part of the contract.
+7. Each request is independent; the API has no storage.
+8. The card token is an internal surrogate, not card data, so it's safe to log. It still isn't returned to the partner.
+
+**Open questions**
+
+- Should unlock need stronger controls than lock (a separate role, step-up, approval)? Locking protects the customer; unlocking re-enables a card that may be compromised.
+- Should a repeated lock or unlock return 200 instead of 409?
+- Is the initiating user always an email address? Should it be validated or normalised?
+- Should requests the API rejects (entitlement, invalid PAN) also go to the card platform's audit trail?
+- Are per-partner rate limits needed?
+
+## 9. Future work
+
+- Key Vault for the JWE key (unwrapping in Key Vault) and AKS Workload Identity.
+- Per-partner rate limiting.
+- OpenTelemetry traces and metrics; alerts on entitlement denials.
+- A circuit breaker for the card platform.
+- Container image, Helm chart, readiness probe.
+- Replay protection for JWEs.
+- Contract tests against the real tokenisation API and card platform.
+- More card operations (status, cancel).
+- Further hardening: a 16 KiB request body limit, `Retry-After` on 503, stricter `corporateId` characters, an allow-list of JWE header fields, and checking the format of the platform's `maskedPan`.
+
+## 10. Delivery plan
+
+Each step lands as one to three commits with the tests for its acceptance criteria (§7.1), and every commit builds and passes. From step 4 on, each step also adds its rows to the smoke script (§7.3) and is checked against the running services before it's committed.
+
+- [x] 1. Setup: starter kit in `starter/`; ignore `.dev-keys/`; solution, API and test projects; `/healthz` (CFG-01)
+- [x] 2. This design doc
+- [ ] 3. Authentication and authorisation, with the fallback policy (AUTH, ERR-01)
+- [ ] 4. Thin slice: both endpoints decrypt, tokenise and lock/unlock with the initiating user, plus the first version of the smoke script (IN, JWE-01, OPS-01, OPS-02, AUD-01, CFG-02, CFG-03)
+- [ ] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
+- [ ] 6. JWE hardening (JWE-02 to JWE-04)
+- [ ] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
+- [ ] 8. PAN safety: `Pan` type and log-scan test (PAN)
+- [ ] 9. README (how to run, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
+
+## 11. Decision log
+
+| # | Date | Decision | Why |
+|---|---|---|---|
+| D1 | 2026-12-03 | Two endpoints (`/lock`, `/unlock`) rather than one with an `action` field | A clear contract that mirrors the card platform; lock and unlock can get different policies later |
+| D2 | 2026-12-03 | Decrypt the JWE with .NET's `RSA` and `AesGcm` | Microsoft.IdentityModel 8.25 doesn't support `RSA-OAEP-256`, and its AES-GCM relies on Windows' `BCrypt.dll` (tested: fails on macOS). jose-jwt works but would put third-party code on the PAN path. The format is small and fully specified; tests encrypt with jose-jwt (test-only) as an independent implementation |
+| D3 | 2026-12-03 | Same 404 for unknown, not-yours and no-corporate cards | Stops the API being used to find out which card numbers belong to the bank |
+| D4 | 2026-12-03 | Leave card state checks to the card platform | Rejected attempts still reach its audit trail |
+| D5 | 2026-12-03 | Check the allow-list before decrypting | Cheap, needs no card data, and limits the cost of abusive requests |
+| D6 | 2026-12-03 | Clock skew of 30 seconds | The 5-minute default accepts tokens up to 5 minutes after they expire |
+| D7 | 2026-12-03 | `channel` is the token's `azp` | It comes from the authenticated identity, not from caller input |
+| D8 | 2026-12-03 | No automatic retries for lock and unlock | The API can't tell whether a timed-out attempt was applied, and each attempt is audited |
+| D9 | 2026-12-03 | Keep the starter kit unchanged in `starter/` | Its README asks for `starter/` to be copied into the repo, and its quick start runs from that folder. Keeping it separate and untouched makes our own changes easy to review |
+| D10 | 2026-12-03 | Integration tests host the real stubs in the test process; fakes only for edge cases | Real seed data, audit trail and fault injection with no manual setup; fakes cover what the stubs can't produce precisely (timeouts, malformed responses). Confirmed in step 1: the stubs' `Program` is internal (top-level statements), so `WebApplicationFactory` uses their public `CardStore` and `TokenVault` classes as entry-point types, through aliased project references |
+| D11 | 2026-12-03 | Smoke test as a .NET file-based app (`scripts/smoke.cs`), started at step 4 | Runs anywhere the .NET 10 SDK does, Windows included, like jwe-tool, and checks each later step against the real services with one command. Not Postman: reviewers may not have it, it syncs to the cloud, and it can't create the JWE |
+| D12 | 2026-12-03 | `global.json` selects SDK 10 (floor `10.0.100`, `rollForward: latestFeature`) | The machine also has SDK 11 installed, which `dotnet` would pick by default, and its templates target `net11.0`. The loose floor keeps any 10.0.x SDK working for reviewers. A reviewer with only SDK 11 gets a clear "compatible SDK not found" error |
+| D13 | 2026-12-03 | xUnit v2, with `Microsoft.AspNetCore.Mvc.Testing` pinned to 10.0.15 | The SDK has no `xunit3` template. `dotnet add package` takes 11.0.0 by default, which doesn't support `net10.0`, so every package is pinned to a 10.0.x version |
