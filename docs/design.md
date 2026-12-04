@@ -253,7 +253,7 @@ Relative file paths are resolved against the API's content root. Under `dotnet r
 
 | Layer | Covers | How |
 |---|---|---|
-| Unit | JWE decryption, PAN rules, entitlement, input rules, settings validation, timeouts, retries and the request budget of downstream calls, error mapping, `Pan` masking | xUnit, in `tests/CardControl.Api.UnitTests`: no host, no network, and a reference to the API project only |
+| Unit | JWE decryption, PAN rules, entitlement, input rules, settings validation, timeouts, retries and the request budget of downstream calls, error mapping, the order of the steps in §3, the calls the two clients describe, the endpoint handler, `Pan` masking | xUnit, in `tests/CardControl.Api.UnitTests`: no host, no network, and a reference to the API project only. NSubstitute doubles the API's interfaces (D24) |
 | Integration with the real stubs | Main flows: success, entitlement with the seed cards, the audit trail, the card platform's 404, 409 and 422, injected 503s | In `tests/CardControl.Api.IntegrationTests`. `WebApplicationFactory` hosts the API and both stubs in the test process; the API's HTTP clients are routed to the stubs' in-memory servers |
 | Integration with fakes | What the stubs can't produce precisely: timeouts, unexpected or unreadable responses, a 400 from the card platform, retries | The same project. A fake `HttpMessageHandler` |
 | Smoke | The whole system as separate processes, including the real identity provider and jwe-tool | `dotnet run scripts/smoke.cs` against the running services (§7.3); not part of `dotnet test` |
@@ -289,18 +289,18 @@ Each criterion is one testable statement, and every criterion has at least one a
 | ENT-02 | The token's `azp` isn't a configured partner | 403 `CorporateNotEnabled`; no downstream call | Fakes, Unit |
 | ENT-03 | 4012888888881881 (a `CORP-2002` card) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs, Unit |
 | ENT-04 | 4000000000003220 (no corporate) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs, Unit |
-| ENT-05 | 4000000000000002 (a valid number the card platform doesn't know) | 404 `CardNotFound` | Stubs |
+| ENT-05 | 4000000000000002 (a valid number the card platform doesn't know) | 404 `CardNotFound` | Stubs, Unit |
 | ENT-06 | The responses from ENT-03, ENT-04 and ENT-05 | Identical apart from `traceId` | Stubs, Unit |
 | JWE-01 | A JWE built the way jwe-tool builds it, with a configured `kid` | Decrypts to the original PAN | Unit |
 | JWE-02 | Each of: wrong `alg`; wrong `enc`; unknown, missing or non-string `kid`; a `zip` or `crit` header (any value); a header that isn't a JSON object; encrypted with another public key; any of the five parts changed; not five parts; a part with padding, white space or a character outside the base64url alphabet; a content key that isn't 32 bytes, an IV that isn't 12 or a tag that isn't 16 | 400 `InvalidEncryptedPan`; all responses identical apart from `traceId`; no downstream call | Unit, Fakes |
 | JWE-03 | The JWE decrypts, but the value isn't 12–19 ASCII digits: empty, too short or too long, spaces or dashes in it, a line break, a letter, another script's digits, bytes that aren't UTF-8 | 400 `InvalidPan`, the same body for all; the value is not sent to the tokeniser or anywhere else, and is in neither the response nor the log | Unit, Fakes |
-| JWE-04 | 4111111111111112 (fails the tokeniser's Luhn check), lock or unlock | 400 `InvalidPan`, the same body as JWE-03 apart from `traceId`; nothing reaches the card platform. A tokeniser error whose body echoes the PAN doesn't reach the response or the log; a tokeniser error with any other code, status or an unreadable body is 502 `DownstreamError` | Stubs, Fakes |
-| OPS-01 | Lock 4111111111111111 as `CORP-1001` | 200 with `status` `Locked`, `maskedPan` and `updatedAt`; no `cardToken` or `cardholderName` in the body | Stubs |
-| OPS-02 | Unlock 4242424242424242 as `CORP-1001` | 200 with `status` `Active` | Stubs |
+| JWE-04 | 4111111111111112 (fails the tokeniser's Luhn check), lock or unlock | 400 `InvalidPan`, the same body as JWE-03 apart from `traceId`; nothing reaches the card platform. A tokeniser error whose body echoes the PAN doesn't reach the response or the log; a tokeniser error with any other code, status or an unreadable body is 502 `DownstreamError` | Stubs, Fakes, Unit |
+| OPS-01 | Lock 4111111111111111 as `CORP-1001` | 200 with `status` `Locked`, `maskedPan` and `updatedAt`; no `cardToken` or `cardholderName` in the body | Stubs, Unit |
+| OPS-02 | Unlock 4242424242424242 as `CORP-1001` | 200 with `status` `Active` | Stubs, Unit |
 | OPS-03 | Lock 4242424242424242 (already locked) | 409 `CardAlreadyLocked` with this API's own title and no detail; the attempt is in the card platform's audit trail and the card is unchanged | Stubs, Fakes, Unit |
 | OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs, Fakes, Unit |
 | OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs, Fakes, Unit |
-| AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
+| AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs, Unit |
 | AUD-02 | A request the API rejects (validation, decryption, the card number checks, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service (other than the tokeniser's `InvalidPan`), isn't logged as a rejection | Fakes, Unit |
 | DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text; nothing is changed or recorded | Stubs |
 | DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes, Unit |
@@ -311,7 +311,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | DS-07 | The tokeniser returns an error whose body contains the PAN | The PAN appears in neither the response nor the logs | Fakes |
 | DS-08 | The budget for the request runs out (the tokenisation and the card lookup together take longer than it), or the partner disconnects | The budget running out is 504 `DownstreamTimeout` and the next call, the change included, is never sent. A partner who disconnects ends the calls and isn't logged as a timeout | Fakes, Unit |
 | DS-09 | A downstream call fails, or is refused with an error the API knows | One log entry for each attempt with the service, the call, the attempt, the outcome, the status and the recognised code, at the level in §5. An unrecognised code is logged as `Unrecognised`; no body text, no exception message and no address | Fakes, Unit |
-| PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes |
+| PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes, Unit |
 | PAN-02 | `Pan.ToString()`, string interpolation, and a record containing a `Pan` | Only the last four digits are visible | Unit |
 | ERR-01 | Any error response, including 401 and 403 | `application/problem+json` with `status`, `code` and `traceId` | Fakes |
 | DOC-01 | Development: `GET /openapi/v1.json` and `GET /swagger/index.html`, no token | 200. The document describes `lock` and `unlock` with the `X-Initiating-User` header, the request body, the success and error responses and a bearer scheme, and leaves out `/healthz` | Fakes |
@@ -333,6 +333,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 - The test host also captures what the API logs (Information and above), so tests can check that a failure is logged and that a PAN is not. The console of a test host stays empty, because many tests expect an error or a warning (bad settings that stop the app, a 500, every rejected request) and printed they look like a broken run. `TEST_LOG_LEVEL=Warning dotnet test` brings the output back for debugging.
 - The starter card platform trims `initiatingUser` itself, so a Stubs test can't show that this API trims it. AUD-01 is also checked in the Fakes layer, on the request the API sends.
 - Timeouts are tested with short configured timeouts and a fake that never responds.
+- Unit tests double the API's own interfaces with NSubstitute, and use `Received.InOrder` where the order of calls is the rule (§3). To see the request a client builds, they run its `Send` delegate against a hand-written `RecordingHandler` under an `HttpClient`: no socket is opened. The integration tests fake the HTTP handler instead and never substitute the API's own classes (D24).
 - `dotnet test` must pass on a fresh clone: no running services, no `.dev-keys/`, no network access and no sleeps.
 
 ### 7.3 Smoke test
@@ -431,7 +432,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 5a. Separate unit and integration test projects, more unit tests, quiet test output, and `scripts/demo.cs` to try the API by hand (§7.4). Added before step 6 so the PAN rules and the error mapping of steps 6 and 7 are written as unit tests
 - [x] 6. JWE hardening (JWE-02 to JWE-04)
 - [x] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
-- [ ] 7a. Depend on abstractions (D24), and unit-test the orchestration, the clients and the endpoint handler. Added after step 7 and before step 8, so the step numbers in code comments and CLAUDE.md stay valid
+- [x] 7a. Depend on abstractions (D24), and unit-test the orchestration, the clients and the endpoint handler. Added after step 7 and before step 8, so the step numbers in code comments and CLAUDE.md stay valid
 - [ ] 8. PAN safety: `Pan` type and log-scan test (PAN)
 - [ ] 9. README (how to run and how to try it in Swagger UI, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
 

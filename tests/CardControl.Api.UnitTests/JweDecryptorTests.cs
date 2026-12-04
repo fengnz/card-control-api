@@ -1,8 +1,12 @@
+using System.Security.Cryptography;
 using System.Text;
 using CardControl.Api.Cards;
 using CardControl.Api.Errors;
 using CardControl.Api.Security.Jwe;
 using Microsoft.AspNetCore.Http;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Base64Url = System.Buffers.Text.Base64Url;
 
 namespace CardControl.Api.UnitTests;
 
@@ -140,6 +144,62 @@ public sealed class JweDecryptorTests : IDisposable
         var jwe = TestJwe.Encrypt("4111 1111 1111 1111", _keys.PublicKey);
 
         Assert.Equal("4111 1111 1111 1111", _decryptor.Decrypt(jwe));
+    }
+
+    // ---- With a substitute for the key store: the decryptor's own steps, without an RSA key (design D24) ----
+
+    private static IJweKeyStore StoreWith(IJweKey key)
+    {
+        var store = Substitute.For<IJweKeyStore>();
+        store.TryGetKey(TestJweKeys.Kid, out Arg.Any<IJweKey?>()).Returns(call =>
+        {
+            call[1] = key;
+            return true;
+        });
+        return store;
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-02")]
+    public void Decrypt_KidTheStoreDoesNotHave_IsInvalidEncryptedPanAndNoKeyIsAskedForAnythingElse()
+    {
+        var store = Substitute.For<IJweKeyStore>(); // a substitute finds no key
+        var jwe = TestJwe.Encrypt("4111111111111111", _keys.PublicKey, kid: "some-other-key");
+
+        AssertInvalidEncryptedPan(() => new JweDecryptor(store).Decrypt(jwe));
+
+        store.Received(1).TryGetKey("some-other-key", out Arg.Any<IJweKey?>());
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-02")]
+    public void Decrypt_KeyThatCantUnwrapTheContentKey_IsInvalidEncryptedPanWithNothingOfTheCause()
+    {
+        var key = Substitute.For<IJweKey>();
+        key.UnwrapContentKey(Arg.Any<byte[]>()).Throws(new CryptographicException("the private key said something"));
+        var jwe = TestJwe.Encrypt("4111111111111111", _keys.PublicKey);
+
+        var error = AssertInvalidEncryptedPan(() => new JweDecryptor(StoreWith(key)).Decrypt(jwe));
+
+        Assert.Null(error.InnerException);
+        Assert.DoesNotContain("private key", error.Message);
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-01")]
+    public void Decrypt_KeyThatUnwrapsTheContentKey_IsGivenTheEncryptedKeyPartAsSentAndTheJweDecrypts()
+    {
+        var contentKey = RandomNumberGenerator.GetBytes(32);
+        var parts = TestJwe.BuildParts(TestJwe.GoodHeader(), Encoding.ASCII.GetBytes("4111111111111111"), _keys.PublicKey, contentKey);
+        var key = Substitute.For<IJweKey>();
+        // A copy: the decryptor wipes the key it is given as soon as it has used it.
+        key.UnwrapContentKey(Arg.Any<byte[]>()).Returns(_ => (byte[])contentKey.Clone());
+
+        var pan = new JweDecryptor(StoreWith(key)).Decrypt(string.Join('.', parts));
+
+        Assert.Equal("4111111111111111", pan);
+        var encryptedKey = Base64Url.DecodeFromChars(parts[1]);
+        key.Received(1).UnwrapContentKey(Arg.Is<byte[]>(received => received.SequenceEqual(encryptedKey)));
     }
 
     private static ApiException AssertInvalidEncryptedPan(Action decrypt)
