@@ -12,11 +12,9 @@ namespace CardControl.Api.Security.Jwe;
 /// .NET's <see cref="RSA"/> and <see cref="AesGcm"/> (design decision D2).
 /// </summary>
 /// <remarks>
-/// Every failure is the same <see cref="ErrorCodes.InvalidEncryptedPan"/> with no detail, so error responses
-/// can't be used to probe the key. The content key and the decrypted bytes are wiped as soon as they are used.
-/// Whether what came out is a card number is not decided here: see <see cref="Cards.PanFormat"/>.
+/// The content key and the decrypted bytes are wiped as soon as they are used.
 /// </remarks>
-public sealed class JweDecryptor(JweKeyStore keys)
+public sealed class JweDecryptor(IJweKeyStore keys) : IJweDecryptor
 {
     private const string Algorithm = "RSA-OAEP-256";
     private const string Encryption = "A256GCM";
@@ -27,7 +25,7 @@ public sealed class JweDecryptor(JweKeyStore keys)
     private static readonly SearchValues<char> Base64UrlAlphabet =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
-    /// <summary>Returns the decrypted PAN. The caller must never log it.</summary>
+    /// <inheritdoc />
     public string Decrypt(string compactJwe)
     {
         try

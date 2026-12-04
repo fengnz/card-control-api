@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 
 namespace CardControl.Api.Security.Jwe;
@@ -7,7 +8,7 @@ namespace CardControl.Api.Security.Jwe;
 /// would live in Azure Key Vault, ideally with Key Vault unwrapping the content key so the private key
 /// never leaves it (design §4.2).
 /// </summary>
-public sealed class JweKeyStore : IDisposable
+public sealed class JweKeyStore : IJweKeyStore, IDisposable
 {
     private const int MinimumKeySizeInBits = 2048;
 
@@ -60,11 +61,17 @@ public sealed class JweKeyStore : IDisposable
         }
     }
 
-    public bool TryGetKey(string kid, out JweKey key)
+    /// <inheritdoc />
+    public bool TryGetKey(string kid, [MaybeNullWhen(false)] out IJweKey key)
     {
-        var found = _keys.TryGetValue(kid, out var value);
-        key = value!;
-        return found;
+        if (_keys.TryGetValue(kid, out var value))
+        {
+            key = value;
+            return true;
+        }
+
+        key = null;
+        return false;
     }
 
     public void Dispose()
@@ -75,10 +82,11 @@ public sealed class JweKeyStore : IDisposable
 }
 
 /// <summary>One private key. RSA instances aren't guaranteed thread-safe, so unwrapping is serialised per key.</summary>
-public sealed class JweKey(RSA rsa) : IDisposable
+public sealed class JweKey(RSA rsa) : IJweKey, IDisposable
 {
     private readonly Lock _gate = new();
 
+    /// <inheritdoc />
     public byte[] UnwrapContentKey(byte[] encryptedKey)
     {
         lock (_gate)

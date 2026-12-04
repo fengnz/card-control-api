@@ -88,10 +88,10 @@ public class ApiFactory : WebApplicationFactory<Program>
     /// <summary>Routes both downstream clients to <see cref="Downstream"/>. The base addresses stay as configured.</summary>
     protected virtual void ConfigureDownstream(IServiceCollection services)
     {
-        services.AddHttpClient<TokenisationClient>()
+        services.AddHttpClient<ITokenisationClient, TokenisationClient>()
             .ConfigurePrimaryHttpMessageHandler(() => Downstream)
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
-        services.AddHttpClient<CardPlatformClient>()
+        services.AddHttpClient<ICardPlatformClient, CardPlatformClient>()
             .ConfigurePrimaryHttpMessageHandler(() => Downstream)
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
     }

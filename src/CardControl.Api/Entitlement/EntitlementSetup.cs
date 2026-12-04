@@ -11,7 +11,7 @@ public static class EntitlementSetup
             .BindConfiguration(PartnersSettings.SectionName)
             .ValidateOnStart();
 
-        services.AddSingleton<EntitlementPolicy>();
+        services.AddSingleton<IEntitlementPolicy, EntitlementPolicy>();
         return services;
     }
 }

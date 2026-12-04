@@ -19,7 +19,7 @@ if (builder.Environment.IsDevelopment())
 var app = builder.Build();
 
 // Load the JWE private keys now, so a missing or unusable key stops the app at startup (design §6).
-_ = app.Services.GetRequiredService<JweKeyStore>();
+_ = app.Services.GetRequiredService<IJweKeyStore>();
 
 app.UseExceptionHandler();
 

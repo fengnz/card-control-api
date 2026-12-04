@@ -29,10 +29,10 @@ public sealed class StubbedApiFactory : ApiFactory
 
     protected override void ConfigureDownstream(IServiceCollection services)
     {
-        services.AddHttpClient<TokenisationClient>()
+        services.AddHttpClient<ITokenisationClient, TokenisationClient>()
             .ConfigurePrimaryHttpMessageHandler(() => new ClosedConnectionHandler(_tokenisation.Server.CreateHandler()))
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
-        services.AddHttpClient<CardPlatformClient>()
+        services.AddHttpClient<ICardPlatformClient, CardPlatformClient>()
             .ConfigurePrimaryHttpMessageHandler(() => new ClosedConnectionHandler(_cardPlatform.Server.CreateHandler()))
             .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
     }

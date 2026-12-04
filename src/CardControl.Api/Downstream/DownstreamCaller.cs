@@ -23,11 +23,12 @@ namespace CardControl.Api.Downstream;
 /// What is logged is the service, the call, the attempt, the outcome, the status and a recognised code. Never a
 /// body, and never an exception message: only its type.
 /// </remarks>
-public sealed class DownstreamCaller(IOptions<DownstreamSettings> settings, ILogger<DownstreamCaller> logger)
+public sealed class DownstreamCaller(IOptions<DownstreamSettings> settings, ILogger<DownstreamCaller> logger) : IDownstreamCaller
 {
     private const int MaxAttempts = 2;
     private const string Unrecognised = "Unrecognised";
 
+    /// <inheritdoc />
     public async Task<T> SendAsync<T>(DownstreamCall call, DownstreamBudget budget, Func<T, bool> isComplete)
         where T : class
     {

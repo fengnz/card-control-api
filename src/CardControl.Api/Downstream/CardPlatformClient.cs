@@ -9,7 +9,8 @@ namespace CardControl.Api.Downstream;
 /// The bank's card platform. It works by card token only, and keeps the audit trail: every lock and unlock is
 /// recorded against the initiating user this client sends.
 /// </summary>
-public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller, IOptions<CardPlatformSettings> settings)
+public sealed class CardPlatformClient(HttpClient http, IDownstreamCaller caller, IOptions<CardPlatformSettings> settings)
+    : ICardPlatformClient
 {
     private const string CardNotFoundCode = "CardNotFound";
     private const string CardAlreadyLockedCode = "CardAlreadyLocked";
@@ -24,10 +25,7 @@ public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller,
         CardNotFoundCode, CardAlreadyLockedCode, CardNotLockedCode, CardCancelledCode, InvalidRequestCode, ServiceUnavailableCode,
     };
 
-    /// <summary>
-    /// Reads the card. The platform doesn't record a read in its audit trail, and a read is safe to repeat, so it is
-    /// retried once. An unknown card token is a 404 <see cref="CardErrors.NotFound"/>.
-    /// </summary>
+    /// <inheritdoc />
     public async Task<CardPlatformCard> GetAsync(string cardToken, DownstreamBudget budget)
     {
         var call = new DownstreamCall(
@@ -58,10 +56,7 @@ public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller,
         _ => null,
     };
 
-    /// <summary>
-    /// Locks or unlocks the card. Never retried: the API can't tell whether a timed-out attempt was applied, and every
-    /// attempt adds an audit entry (design D8). The platform's 409 and 422 are passed on with the same status and code.
-    /// </summary>
+    /// <inheritdoc />
     public async Task<CardPlatformCard> ChangeAsync(
         CardAction action, string cardToken, string initiatingUser, string channel, DownstreamBudget budget)
     {

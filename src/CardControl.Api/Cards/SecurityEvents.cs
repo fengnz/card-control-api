@@ -12,11 +12,11 @@ namespace CardControl.Api.Cards;
 /// have passed validation (no control characters, bounded length), so a caller can't forge a log line with them.
 /// Never logged: the PAN, the JWE, the token, or any value that failed validation.
 /// </remarks>
-public sealed class SecurityEvents(ILogger<SecurityEvents> logger)
+public sealed class SecurityEvents(ILogger<SecurityEvents> logger) : ISecurityEvents
 {
     public static readonly EventId RequestRejected = new(1001, nameof(RequestRejected));
 
-    /// <param name="input">What the partner sent, or <c>null</c> when validation itself failed.</param>
+    /// <inheritdoc />
     public void Rejected(HttpContext context, string partner, ApiException reason, CardActionInput? input) =>
         logger.LogWarning(
             RequestRejected,

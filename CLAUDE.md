@@ -13,7 +13,16 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 - Entitlement (CORP-1001, CORP-2002) is enforced in this API. A null corporateId is denied.
 - Every lock/unlock passes X-Initiating-User to the card platform. Reject the request if it's missing.
 
+## Design principles (SOLID, design D24)
+- Constructor injection only. No service locator, no static state, and no `new` of a collaborator.
+- **Every injected class has an interface** (`I` plus the class name, in its own file), and consumers take the interface (dependency inversion). Implementations are `sealed`. Register them in the feature's `*Setup` class, as `AddSingleton<IFoo, Foo>()`, or `AddHttpClient<IFoo, Foo>()` for a typed client.
+- No interface for: static helpers and pure functions (`PanFormat`, `CardErrors`), records, settings, exceptions, per-request values built with `new` (`DownstreamBudget`, `DownstreamCall`), and framework abstractions already in use (`ILogger<T>`, `IOptions<T>`, `IValidateOptions<T>`, `HttpClient` with its `HttpMessageHandler`).
+- Keep an interface small (interface segregation): only what its consumers use. Put the contract's XML comment on the interface and the "how it works" remarks on the class.
+- One reason to change per class (single responsibility). Extend by adding an implementation or passing a delegate, not by editing the caller (open/closed), as `DownstreamCall.Recognise` does. No inheritance for reuse; `sealed` by default (Liskov).
+- An interface that no test substitutes is a smell: give each a unit test whose subject takes it.
+
 ## Tests
+- Unit tests double the project's interfaces with **NSubstitute**, in the unit project only. Sealed classes can't be substituted, which is why they have interfaces. Use `Received.InOrder` when the order of calls is the rule. Integration tests keep their fakes at the `HttpMessageHandler` (`FakeDownstream`) and never substitute the API's own classes.
 - Unit tests (tests/CardControl.Api.UnitTests) are named `Method_Scenario_Expected`: the member under test, the condition and the outcome, in PascalCase joined by underscores. Example: `Validate_BlankOrControlCharClientId_ReturnsFailure`. The cases of a theory share one name, so put the data in the cases, not in the name.
 - Integration tests (tests/CardControl.Api.IntegrationTests) are named after the behaviour, e.g. `Lock_returns_404_when_card_belongs_to_another_corporate`.
 - Anything that needs `WebApplicationFactory` or the starter stubs goes in the integration project. The unit project has no host (design §7, D18).

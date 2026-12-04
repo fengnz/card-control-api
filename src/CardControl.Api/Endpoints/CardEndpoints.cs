@@ -14,13 +14,13 @@ public static class CardEndpoints
             .WithTags("Cards")
             .DescribeCardRequest();
 
-        cards.MapPost("/lock", (HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken) =>
+        cards.MapPost("/lock", (HttpContext context, ICardActionService service, ISecurityEvents events, CancellationToken cancellationToken) =>
                 HandleAsync(CardAction.Lock, context, service, events, cancellationToken))
             .WithName("LockCard")
             .WithSummary("Lock a card")
             .WithDescription("Decrypts the PAN, exchanges it for a card token and locks the card.")
             .DescribeCardResponses();
-        cards.MapPost("/unlock", (HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken) =>
+        cards.MapPost("/unlock", (HttpContext context, ICardActionService service, ISecurityEvents events, CancellationToken cancellationToken) =>
                 HandleAsync(CardAction.Unlock, context, service, events, cancellationToken))
             .WithName("UnlockCard")
             .WithSummary("Unlock a card")
@@ -29,8 +29,9 @@ public static class CardEndpoints
         return app;
     }
 
-    private static async Task<IResult> HandleAsync(
-        CardAction action, HttpContext context, CardActionService service, SecurityEvents events, CancellationToken cancellationToken)
+    /// <summary>Internal, not private, so the unit tests can call it with substitutes for the service and the security events.</summary>
+    internal static async Task<IResult> HandleAsync(
+        CardAction action, HttpContext context, ICardActionService service, ISecurityEvents events, CancellationToken cancellationToken)
     {
         // The fallback policy has already required a non-blank azp claim, so this is the partner's client ID.
         var partner = context.User.FindFirst(PartnerClaims.AuthorizedParty)!.Value;

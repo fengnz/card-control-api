@@ -13,10 +13,11 @@ public static class JweSetup
 
         // Settings are read through IOptions when the store is first needed, never in Program.cs, so that
         // configuration overrides (for example in tests) are always seen.
-        services.AddSingleton(provider => JweKeyStore.Load(
+        // Registered as the interface only: the container creates the store, so it disposes it once, at shutdown.
+        services.AddSingleton<IJweKeyStore>(provider => JweKeyStore.Load(
             provider.GetRequiredService<IOptions<JweSettings>>().Value,
             provider.GetRequiredService<IHostEnvironment>().ContentRootPath));
-        services.AddSingleton<JweDecryptor>();
+        services.AddSingleton<IJweDecryptor, JweDecryptor>();
 
         return services;
     }

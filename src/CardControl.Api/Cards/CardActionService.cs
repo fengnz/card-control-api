@@ -5,18 +5,19 @@ using Microsoft.Extensions.Options;
 
 namespace CardControl.Api.Cards;
 
-/// <summary>Locks or unlocks a card for the partner: decrypt the PAN, exchange it for a card token, change the card.</summary>
 /// <remarks>
+/// Depends only on interfaces, so the order of the steps in design §3 is checked in unit tests with substitutes (D24).
 /// Not here yet, by plan (design §10): the <c>Pan</c> type (step 8). Until that is done this API must not be exposed.
 /// </remarks>
 public sealed class CardActionService(
-    EntitlementPolicy entitlement,
-    JweDecryptor decryptor,
-    TokenisationClient tokenisation,
-    CardPlatformClient cardPlatform,
+    IEntitlementPolicy entitlement,
+    IJweDecryptor decryptor,
+    ITokenisationClient tokenisation,
+    ICardPlatformClient cardPlatform,
     IOptions<DownstreamSettings> downstream,
-    ILogger<CardActionService> logger)
+    ILogger<CardActionService> logger) : ICardActionService
 {
+    /// <inheritdoc />
     public async Task<CardSummary> ExecuteAsync(
         CardAction action, CardActionInput input, string partner, CancellationToken cancellationToken)
     {
