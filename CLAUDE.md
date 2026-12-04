@@ -13,6 +13,11 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 - Entitlement (CORP-1001, CORP-2002) is enforced in this API. A null corporateId is denied.
 - Every lock/unlock passes X-Initiating-User to the card platform. Reject the request if it's missing.
 
+## Tests
+- Unit tests (tests/CardControl.Api.UnitTests) are named `Method_Scenario_Expected`: the member under test, the condition and the outcome, in PascalCase joined by underscores. Example: `Validate_BlankOrControlCharClientId_ReturnsFailure`. The cases of a theory share one name, so put the data in the cases, not in the name.
+- Integration tests (tests/CardControl.Api.IntegrationTests) are named after the behaviour, e.g. `Lock_returns_404_when_card_belongs_to_another_corporate`.
+- Anything that needs `WebApplicationFactory` or the starter stubs goes in the integration project. The unit project has no host (design §7, D18).
+
 ## Workflow
 - Small, meaningful commits. Never squash or rewrite history. Only commit when asked.
 - Follow the delivery plan in docs/design.md §10 one step at a time. Tick its checkbox in the same commit that finishes the step.

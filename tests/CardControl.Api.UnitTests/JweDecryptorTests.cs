@@ -33,7 +33,7 @@ public sealed class JweDecryptorTests : IDisposable
     [InlineData("4000056655665556")]
     [InlineData("123456789012")]
     [InlineData("1234567890123456789")]
-    public void Decrypts_a_JWE_built_the_way_the_partner_builds_it(string pan)
+    public void Decrypt_JweBuiltByPartner_ReturnsPan(string pan)
     {
         var jwe = TestJwe.Encrypt(pan, _keys.PublicKey);
 
@@ -49,14 +49,14 @@ public sealed class JweDecryptorTests : IDisposable
     [InlineData("a.b.c")]
     [InlineData("a.b.c.d.e")]
     [InlineData("a.b.c.d.e.f")]
-    public void Garbage_is_rejected_as_InvalidEncryptedPan(string garbage)
+    public void Decrypt_Garbage_ThrowsInvalidEncryptedPan(string garbage)
     {
         AssertInvalidEncryptedPan(() => _decryptor.Decrypt(garbage));
     }
 
     [Fact]
     [Trait("AC", "JWE-02")]
-    public void A_tampered_ciphertext_is_rejected_by_the_authentication_tag()
+    public void Decrypt_TamperedCiphertext_ThrowsInvalidEncryptedPan()
     {
         var parts = TestJwe.Encrypt("4111111111111111", _keys.PublicKey).Split('.');
         parts[3] = FlipFirstCharacter(parts[3]);
@@ -66,7 +66,7 @@ public sealed class JweDecryptorTests : IDisposable
 
     [Fact]
     [Trait("AC", "JWE-02")]
-    public void A_header_that_differs_from_the_encrypted_one_is_rejected()
+    public void Decrypt_HeaderChangedAfterEncryption_ThrowsInvalidEncryptedPan()
     {
         // Valid JSON with the same meaning, but not the bytes that were authenticated. The header is the
         // additional authenticated data, so the tag check must fail.
@@ -79,7 +79,7 @@ public sealed class JweDecryptorTests : IDisposable
 
     [Fact]
     [Trait("AC", "JWE-02")]
-    public void A_JWE_for_an_unknown_key_id_is_rejected()
+    public void Decrypt_UnknownKid_ThrowsInvalidEncryptedPan()
     {
         var jwe = TestJwe.Encrypt("4111111111111111", _keys.PublicKey, kid: "some-other-key");
 
@@ -88,7 +88,7 @@ public sealed class JweDecryptorTests : IDisposable
 
     [Fact]
     [Trait("AC", "JWE-02")]
-    public void Every_failure_gives_the_same_message()
+    public void Decrypt_EveryKindOfFailure_GivesTheSameMessage()
     {
         var parts = TestJwe.Encrypt("4111111111111111", _keys.PublicKey).Split('.');
         var tampered = (string[])parts.Clone();

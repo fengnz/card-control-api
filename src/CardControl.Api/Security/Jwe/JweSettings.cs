@@ -25,8 +25,9 @@ public sealed class JweKeySettings
 /// <summary>Stops the app at startup, naming the setting, when a key is missing or misconfigured.</summary>
 public sealed partial class JweSettingsValidator(IHostEnvironment environment) : IValidateOptions<JweSettings>
 {
-    // The same rule as starter/tools/jwe-tool.cs, which writes the kid into the JWE header.
-    [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$")]
+    // The rule of starter/tools/jwe-tool.cs, which writes the kid into the JWE header. It ends with \z and not $,
+    // because $ also matches before a final line break, so "kid\n" would have been accepted.
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z")]
     private static partial Regex KidPattern();
 
     public ValidateOptionsResult Validate(string? name, JweSettings options)

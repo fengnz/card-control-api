@@ -256,7 +256,7 @@ To host the stubs, the test project references `starter/tokenisation-stub` and `
 
 ### 7.1 Acceptance criteria
 
-Each criterion is one testable statement, and every criterion has at least one automated test that carries its ID (§7.2). **Layer** says where the test runs: **Unit** (no host), **Stubs** (the API plus the real tokenisation and card platform stubs, in the test process) or **Fakes** (the API with a fake `HttpMessageHandler`). Card numbers refer to the seed cards in §7.3.
+Each criterion is one testable statement, and every criterion has at least one automated test that carries its ID (§7.2). **Layer** says where the test runs: **Unit** (no host), **Stubs** (the API plus the real tokenisation and card platform stubs, in the test process) or **Fakes** (the API with a fake `HttpMessageHandler`). Where a criterion names two layers, each has tests for it: the unit tests check the rule at its edges, the other layer checks that it is applied. Card numbers refer to the seed cards in §7.3.
 
 | ID | Given / when | Then | Layer |
 |---|---|---|---|
@@ -268,17 +268,17 @@ Each criterion is one testable statement, and every criterion has at least one a
 | AUTH-06 | Valid token without `CardControl.Write` | 403 `Forbidden`; no downstream call | Fakes |
 | AUTH-07 | Valid token with the role but no `azp` | 403 `Forbidden`; no downstream call | Fakes |
 | AUTH-08 | `GET /healthz` with no token | 200 | Fakes |
-| IN-01 | `X-Initiating-User` missing, empty after trimming, longer than 128 characters, or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-02 | `X-Initiating-User` sent twice | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-03 | `corporateId` missing, blank, longer than 64 characters or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-04 | `encryptedPan` missing or longer than 2,048 characters | 400 `InvalidRequest`; no downstream call | Fakes |
-| IN-05 | Body isn't valid JSON, isn't a JSON object, has a field of the wrong type, or isn't sent as JSON | 400 `InvalidRequest`, in this API's error shape; no downstream call | Fakes |
-| ENT-01 | `corporateId` not enabled for the partner (`CORP-3003`), even with an undecryptable `encryptedPan` | 403 `CorporateNotEnabled`; no downstream call | Fakes |
-| ENT-02 | The token's `azp` isn't a configured partner | 403 `CorporateNotEnabled`; no downstream call | Fakes |
-| ENT-03 | 4012888888881881 (a `CORP-2002` card) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs |
-| ENT-04 | 4000000000003220 (no corporate) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs |
+| IN-01 | `X-Initiating-User` missing, empty after trimming, longer than 128 characters, or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes, Unit |
+| IN-02 | `X-Initiating-User` sent twice | 400 `InvalidRequest`; no downstream call | Fakes, Unit |
+| IN-03 | `corporateId` missing, blank, longer than 64 characters or containing a control character | 400 `InvalidRequest`; no downstream call | Fakes, Unit |
+| IN-04 | `encryptedPan` missing or longer than 2,048 characters | 400 `InvalidRequest`; no downstream call | Fakes, Unit |
+| IN-05 | Body isn't valid JSON, isn't a JSON object, has a field of the wrong type, or isn't sent as JSON | 400 `InvalidRequest`, in this API's error shape; no downstream call | Fakes, Unit |
+| ENT-01 | `corporateId` not enabled for the partner (`CORP-3003`), even with an undecryptable `encryptedPan` | 403 `CorporateNotEnabled`; no downstream call | Fakes, Unit |
+| ENT-02 | The token's `azp` isn't a configured partner | 403 `CorporateNotEnabled`; no downstream call | Fakes, Unit |
+| ENT-03 | 4012888888881881 (a `CORP-2002` card) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs, Unit |
+| ENT-04 | 4000000000003220 (no corporate) sent as `CORP-1001` | 404 `CardNotFound`; lock/unlock never called | Stubs, Unit |
 | ENT-05 | 4000000000000002 (a valid number the card platform doesn't know) | 404 `CardNotFound` | Stubs |
-| ENT-06 | The responses from ENT-03, ENT-04 and ENT-05 | Identical apart from `traceId` | Stubs |
+| ENT-06 | The responses from ENT-03, ENT-04 and ENT-05 | Identical apart from `traceId` | Stubs, Unit |
 | JWE-01 | A JWE built the way jwe-tool builds it, with a configured `kid` | Decrypts to the original PAN | Unit |
 | JWE-02 | Each of: wrong `alg`; wrong `enc`; unknown or missing `kid`; a `zip` or `crit` header; encrypted with another public key; any part tampered with; not five parts; invalid base64url | 400 `InvalidEncryptedPan`; all responses identical apart from `traceId` | Unit, Fakes |
 | JWE-03 | The decrypted value isn't 12–19 ASCII digits | 400 `InvalidPan` | Unit, Fakes |
@@ -289,7 +289,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs |
 | OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs |
 | AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
-| AUD-02 | A request the API rejects (validation, decryption, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service, isn't logged as a rejection | Fakes |
+| AUD-02 | A request the API rejects (validation, decryption, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service, isn't logged as a rejection | Fakes, Unit |
 | DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text | Stubs |
 | DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes |
 | DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry | Fakes |
@@ -303,13 +303,14 @@ Each criterion is one testable statement, and every criterion has at least one a
 | DOC-01 | Development: `GET /openapi/v1.json` and `GET /swagger/index.html`, no token | 200. The document describes `lock` and `unlock` with the `X-Initiating-User` header, the request body, the success and error responses and a bearer scheme, and leaves out `/healthz` | Fakes |
 | DOC-02 | Any other environment: the same requests | 404 with a valid token and 401 without one (the fallback policy answers every unmapped route the same way); `POST /v1/cards/lock` without a token is still 401 | Fakes |
 | CFG-01 | The committed Development settings, with the private key supplied by the test (D14) | The app starts | Stubs |
-| CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes |
-| CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes |
-| CFG-04 | No partner is configured, or a client ID is blank or repeated, or a partner has no corporates, or a corporate is blank, too long, has a control character or is repeated | The app fails at startup with a message that names the setting | Fakes |
+| CFG-02 | A downstream base URL that's missing or doesn't end with `/` | The app fails at startup | Fakes, Unit |
+| CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes, Unit |
+| CFG-04 | No partner is configured, or a client ID is blank or repeated, or a partner has no corporates, or a corporate is blank, too long, has a control character or is repeated | The app fails at startup with a message that names the setting | Fakes, Unit |
+| CFG-05 | The token validation settings are wrong: the authority isn't an absolute http(s) URL, the audience is blank, or the clock skew is below zero or above 5 minutes | The app fails at startup with a message that names the setting | Unit |
 
 ### 7.2 Writing the tests
 
-- Tag each test with the criteria it covers, for example `[Trait("AC", "ENT-03")]`, and name it after the behaviour, for example `Lock_returns_404_when_card_belongs_to_another_corporate`.
+- Tag each test with the criteria it covers, for example `[Trait("AC", "ENT-03")]`, and name it as follows. A unit test is `Method_Scenario_Expected`, in PascalCase joined by underscores, for example `Validate_BlankOrControlCharClientId_ReturnsFailure`: it names the member under test, which is what a unit test is about. An integration test is named after the behaviour, for example `Lock_returns_404_when_card_belongs_to_another_corporate`, because what it exercises is an endpoint and not one method.
 - Tokens are signed with a test RSA key and carry the same claims as the mock identity provider: `iss` `http://localhost:5090`, `aud` `api://card-control`, `azp` `partner-app`, `roles` `["CardControl.Write"]`, `iat`, `nbf` and `exp`. Expired tokens are signed with past times; tests never wait.
 - JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2). The key pair is generated for each test run. Its private half is written to a temporary folder outside the repository and deleted afterwards, and the API's `Jwe:Keys:0` settings are overridden to point at it (D14). The dev key in `starter/.dev-keys/` is never used, and everything else in the committed Development settings is used as is.
 - The partner is `partner-app`, enabled for `CORP-1001` and `CORP-2002`. The seed cards are in §7.3.
