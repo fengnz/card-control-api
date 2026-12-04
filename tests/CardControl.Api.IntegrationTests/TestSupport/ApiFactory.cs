@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>
 /// Hosts the API in the test process in the Development environment, with the committed Development settings.

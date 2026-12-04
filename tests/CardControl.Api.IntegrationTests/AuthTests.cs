@@ -1,9 +1,9 @@
 using System.Net;
 using System.Security.Cryptography;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 using Microsoft.IdentityModel.Tokens;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Partner authentication and authorisation (design §4.1, acceptance criteria AUTH-01 to AUTH-08).

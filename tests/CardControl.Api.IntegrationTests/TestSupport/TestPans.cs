@@ -1,4 +1,4 @@
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>Test card numbers from the starter seed data (starter README, "Seed data").</summary>
 public static class TestPans

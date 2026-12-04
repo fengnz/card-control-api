@@ -3,7 +3,7 @@ using System.Text;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>
 /// What a test token contains. The defaults match a token the mock identity provider issues to

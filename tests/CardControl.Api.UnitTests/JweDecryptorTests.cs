@@ -2,10 +2,9 @@ using System.Buffers.Text;
 using System.Text;
 using CardControl.Api.Errors;
 using CardControl.Api.Security.Jwe;
-using CardControl.Api.Tests.TestSupport;
 using Microsoft.AspNetCore.Http;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.UnitTests;
 
 /// <summary>
 /// Decrypting the partner's JWE (design §4.2). The JWEs are built with jose-jwt, an independent implementation.

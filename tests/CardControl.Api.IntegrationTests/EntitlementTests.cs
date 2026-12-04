@@ -1,7 +1,7 @@
 using System.Net;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Which corporates a partner may act for (design §4.3). The allow-list is checked before the PAN is decrypted and

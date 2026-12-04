@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Hosting;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 public static class TestLogging
 {

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using CardControl.Api.Security.Jwe;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.Tests.Shared;
 
 /// <summary>
 /// A throwaway bank key pair for tests. The private key is written to a temporary PEM file, as the API reads it

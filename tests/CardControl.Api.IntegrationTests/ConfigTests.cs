@@ -1,7 +1,7 @@
 using System.Net;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Bad configuration must stop the app at startup, with a message that names the setting, instead of failing

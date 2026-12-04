@@ -1,8 +1,8 @@
 using System.Net;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 using Microsoft.Extensions.Logging;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Every error response, including 401 and 403, is the same RFC 9457 Problem Details shape (design §2,

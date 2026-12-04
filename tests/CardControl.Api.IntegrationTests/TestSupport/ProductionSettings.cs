@@ -1,4 +1,4 @@
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>
 /// The settings a Production host needs. It loads no <c>appsettings.Development.json</c>, so everything that

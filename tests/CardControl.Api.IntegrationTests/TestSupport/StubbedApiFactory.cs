@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>
 /// The API wired to the real starter stubs, hosted in the test process (the "Stubs" layer, design D10). Seed data,

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using Jose;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.Tests.Shared;
 
 /// <summary>
 /// Plays the partner: encrypts a PAN as a compact JWE (<c>RSA-OAEP-256</c>, <c>A256GCM</c>). Uses jose-jwt, an

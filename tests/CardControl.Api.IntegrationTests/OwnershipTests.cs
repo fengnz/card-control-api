@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// The card must belong to the corporate the partner named (design §4.3), against the real starter stubs: the

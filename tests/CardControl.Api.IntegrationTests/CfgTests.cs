@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 public class CfgTests
 {

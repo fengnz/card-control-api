@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text.Json;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// The OpenAPI document and Swagger UI exist only in Development (design §2, D16), where they answer without a

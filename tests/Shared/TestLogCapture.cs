@@ -1,12 +1,12 @@
 using Microsoft.Extensions.Logging;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.Tests.Shared;
 
 public sealed record LogEntry(string Category, LogLevel Level, EventId EventId, string Message, Exception? Exception);
 
 /// <summary>
 /// Records what the API logs so a test can check it, for example that a failure is logged and that a PAN isn't.
-/// Added by <see cref="ApiFactory"/> at Information and above, whatever the console level is.
+/// The integration tests' <c>ApiFactory</c> adds it at Information and above, whatever the console level is.
 /// </summary>
 public sealed class TestLogCapture : ILoggerProvider
 {

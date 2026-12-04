@@ -18,6 +18,12 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="CardControl.Api.Tests.Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Helpers the unit tests need too, compiled into both projects (design D18). -->
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

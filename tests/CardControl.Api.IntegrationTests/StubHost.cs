@@ -4,7 +4,7 @@ extern alias TokenisationStub;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Hosts the unchanged starter stubs inside the test process (design D10).

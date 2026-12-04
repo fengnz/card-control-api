@@ -1,9 +1,9 @@
 using System.Net;
 using System.Text.Json;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 using Microsoft.Extensions.Logging;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// Exactly what the API sends to the tokenisation API and the card platform (the Fakes layer records every

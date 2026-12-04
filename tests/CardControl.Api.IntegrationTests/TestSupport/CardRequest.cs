@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 /// <summary>
 /// A lock or unlock request as the partner sends it (design §2). The defaults are a well-formed request, and each

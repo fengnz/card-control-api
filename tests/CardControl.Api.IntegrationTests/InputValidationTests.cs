@@ -1,7 +1,7 @@
 using System.Net;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// What the API accepts from the partner before it talks to anything else (design §2, acceptance criteria IN-01

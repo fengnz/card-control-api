@@ -1,10 +1,10 @@
 using System.Net;
 using System.Text.Json;
 using CardControl.Api.Cards;
-using CardControl.Api.Tests.TestSupport;
+using CardControl.Api.IntegrationTests.TestSupport;
 using Microsoft.Extensions.Logging;
 
-namespace CardControl.Api.Tests;
+namespace CardControl.Api.IntegrationTests;
 
 /// <summary>
 /// A request this API refuses itself never reaches the card platform, and so never reaches its audit trail. It is

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 
-namespace CardControl.Api.Tests.TestSupport;
+namespace CardControl.Api.IntegrationTests.TestSupport;
 
 public static class ProblemAssert
 {
