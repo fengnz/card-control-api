@@ -372,7 +372,7 @@ The script grows with the delivery plan (§10): it's created in step 4, and each
 
 From step 5 it also checks that the card platform's audit trail doesn't grow for any request this API refuses (the 409 row is before that check, and the 422 and 503 rows after it, so they take their own measure), and that the three `CardNotFound` responses are identical apart from `traceId` (ENT-06). From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
 
-For trying single requests by hand, a `.http` file next to the API project holds the same calls; paste in a JWE from jwe-tool.
+For trying single requests by hand, `src/CardControl.Api/CardControl.Api.http` holds the main calls (the lock, unlock, entitlement, input and token rows, without the faults and the other cards); paste in a JWE from jwe-tool, for card 4111111111111111, as its first lines say. It was replayed with curl against the demo, not in a `.http` editor.
 
 ### 7.4 Running everything, and trying it by hand
 
@@ -443,7 +443,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
 - [x] 7a. Depend on abstractions (D24), and unit-test the orchestration, the clients and the endpoint handler. Added after step 7 and before step 8, so the step numbers in code comments and CLAUDE.md stay valid
 - [x] 8. PAN safety: `Pan` type and log-scan test (PAN-01, PAN-02)
-- [ ] 9. README (how to run and how to try it in Swagger UI, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
+- [x] 9. README (how to run and how to try it in Swagger UI, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
 
 ## 11. Decision log
 

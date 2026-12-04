@@ -1,0 +1,164 @@
+### Card Control API: the same calls as scripts/smoke.cs, for trying by hand.
+###
+### Open this file in VS Code (REST Client extension), Rider or Visual Studio 2022 and send the requests from the top
+### down. Start everything first: `dotnet run scripts/demo.cs` from the repository root.
+###
+### The one thing to paste is @jwe, the encrypted card number. A partner makes it with the bank's public key; here
+### jwe-tool does. From the repository root:
+###
+###     dotnet run starter/tools/jwe-tool.cs -- encrypt --key starter/.dev-keys/bank-dev-1.public.pem 4111111111111111
+###
+### Card 4111111111111111 belongs to CORP-1001 and starts Active, so every request below uses it. Each run encrypts
+### with fresh randomness, so any output of the command works, but one made with another key pair (a second `keygen`)
+### doesn't: the API answers 400 InvalidEncryptedPan. Run the requests in order: the lock and unlock leave the card Active.
+### POST /admin/reset on the card platform (port 5080) puts all the seed data back.
+
+@api = http://localhost:5100
+@idp = http://localhost:5090
+@user = jane.smith@acme.example
+@jwe = PASTE-THE-OUTPUT-OF-JWE-TOOL-HERE
+
+### 1. Token for partner-app (has the role CardControl.Write). The next requests use it.
+# @name login
+POST {{idp}}/oauth2/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials
+&client_id=partner-app
+&client_secret=dev-only-partner-app-secret
+&scope=api://card-control/.default
+
+###
+
+@token = {{login.response.body.$.access_token}}
+
+### 2. Token for partner-readonly (valid, but has no role). Used in request 14.
+# @name readonly
+POST {{idp}}/oauth2/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials
+&client_id=partner-readonly
+&client_secret=dev-only-partner-readonly-secret
+&scope=api://card-control/.default
+
+###
+
+@readOnlyToken = {{readonly.response.body.$.access_token}}
+
+### 3. Health check. Expect 200. No token needed.
+GET {{api}}/healthz
+
+### 4. The OpenAPI document (Development only). Expect 200. Swagger UI is at {{api}}/swagger.
+GET {{api}}/openapi/v1.json
+
+### 5. Lock the card. Expect 200 with "status": "Locked" and "maskedPan": "411111******1111".
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 6. Lock it again. Expect 409, code CardAlreadyLocked. A retry after an error is safe: it succeeds or says 409.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 7. Unlock the card. Expect 200 with "status": "Active".
+POST {{api}}/v1/cards/unlock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 8. Unlock it again. Expect 409, code CardNotLocked.
+POST {{api}}/v1/cards/unlock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 9. The partner may act for CORP-2002, but the card isn't that corporate's. Expect 404, code CardNotFound.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-2002",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 10. A corporate the partner isn't enabled for. Expect 403, code CorporateNotEnabled. It is checked before the card number is decrypted.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-3003",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 11. An encrypted card number that can't be decrypted. Expect 400, code InvalidEncryptedPan, and nothing of the value in the answer.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0.AAAA.AAAA.AAAA.AAAA"
+}
+
+### 12. No X-Initiating-User header. Expect 400, code InvalidRequest. Nothing is sent to the card platform.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 13. No token. Expect 401, code Unauthorized.
+POST {{api}}/v1/cards/lock
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 14. A valid token without the role CardControl.Write. Expect 403, code Forbidden.
+POST {{api}}/v1/cards/lock
+Authorization: Bearer {{readOnlyToken}}
+X-Initiating-User: {{user}}
+Content-Type: application/json
+
+{
+  "corporateId": "CORP-1001",
+  "encryptedPan": "{{jwe}}"
+}
+
+### 15. The card platform's audit trail: every attempt, with the initiating user and the channel (partner-app).
+GET http://localhost:5080/admin/audit
