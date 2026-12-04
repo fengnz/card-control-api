@@ -1,4 +1,3 @@
-using System.Buffers.Text;
 using System.Text;
 using CardControl.Api.Errors;
 using CardControl.Api.Security.Jwe;
@@ -7,7 +6,9 @@ using Microsoft.AspNetCore.Http;
 namespace CardControl.Api.UnitTests;
 
 /// <summary>
-/// Decrypting the partner's JWE (design §4.2). The JWEs are built with jose-jwt, an independent implementation.
+/// Decrypting the partner's JWE (design §4.2). A good JWE is built with jose-jwt, an independent implementation. The
+/// wrong ones come from <see cref="BadJwe"/>, which builds each by hand with a correct tag, so that only the rule under
+/// test can refuse it (design D21).
 /// </summary>
 public sealed class JweDecryptorTests : IDisposable
 {
@@ -40,7 +41,45 @@ public sealed class JweDecryptorTests : IDisposable
         Assert.Equal(pan, _decryptor.Decrypt(jwe));
     }
 
-    // ---- Failures: the start of JWE-02. The full matrix arrives in step 6. ----
+    [Fact]
+    [Trait("AC", "JWE-02")]
+    public void Decrypt_HandBuiltJweWithAGoodHeader_ReturnsPan()
+    {
+        // The control for the matrix below: the hand-built JWEs are made the way this one is, so a rejection can
+        // only come from what a test changed.
+        var jwe = TestJwe.EncryptWithHeader(TestJwe.GoodHeader(), Encoding.ASCII.GetBytes(BadJwe.Pan), _keys.PublicKey);
+
+        Assert.Equal(BadJwe.Pan, _decryptor.Decrypt(jwe));
+    }
+
+    // ---- JWE-02: every way a JWE can be wrong (the kinds are listed in BadJwe) ----
+
+    public static TheoryData<string> BadKinds => BadJwe.KindData();
+
+    [Theory]
+    [Trait("AC", "JWE-02")]
+    [MemberData(nameof(BadKinds))]
+    public void Decrypt_BadJwe_ThrowsInvalidEncryptedPan(string kind)
+    {
+        var jwe = BadJwe.Create(kind, _keys.PublicKey);
+
+        var exception = AssertInvalidEncryptedPan(() => _decryptor.Decrypt(jwe));
+
+        Assert.Null(exception.InnerException);
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-02")]
+    public void Decrypt_EveryKindOfBadJwe_GivesTheSameMessageAndDetail()
+    {
+        var failures = BadJwe.Kinds
+            .Select(kind => Assert.IsType<ApiException>(Record.Exception(() => _decryptor.Decrypt(BadJwe.Create(kind, _keys.PublicKey)))))
+            .ToList();
+
+        Assert.NotEmpty(failures);
+        Assert.Single(failures.Select(f => (f.Message, f.Detail, f.StatusCode, f.Code, f.IsRejection)).Distinct());
+        Assert.All(failures, f => Assert.Null(f.Detail));
+    }
 
     [Theory]
     [Trait("AC", "JWE-02")]
@@ -54,62 +93,12 @@ public sealed class JweDecryptorTests : IDisposable
         AssertInvalidEncryptedPan(() => _decryptor.Decrypt(garbage));
     }
 
-    [Fact]
-    [Trait("AC", "JWE-02")]
-    public void Decrypt_TamperedCiphertext_ThrowsInvalidEncryptedPan()
-    {
-        var parts = TestJwe.Encrypt("4111111111111111", _keys.PublicKey).Split('.');
-        parts[3] = FlipFirstCharacter(parts[3]);
-
-        AssertInvalidEncryptedPan(() => _decryptor.Decrypt(string.Join('.', parts)));
-    }
-
-    [Fact]
-    [Trait("AC", "JWE-02")]
-    public void Decrypt_HeaderChangedAfterEncryption_ThrowsInvalidEncryptedPan()
-    {
-        // Valid JSON with the same meaning, but not the bytes that were authenticated. The header is the
-        // additional authenticated data, so the tag check must fail.
-        var parts = TestJwe.Encrypt("4111111111111111", _keys.PublicKey).Split('.');
-        var header = Encoding.UTF8.GetString(Base64Url.DecodeFromChars(parts[0]));
-        parts[0] = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(" " + header));
-
-        AssertInvalidEncryptedPan(() => _decryptor.Decrypt(string.Join('.', parts)));
-    }
-
-    [Fact]
-    [Trait("AC", "JWE-02")]
-    public void Decrypt_UnknownKid_ThrowsInvalidEncryptedPan()
-    {
-        var jwe = TestJwe.Encrypt("4111111111111111", _keys.PublicKey, kid: "some-other-key");
-
-        AssertInvalidEncryptedPan(() => _decryptor.Decrypt(jwe));
-    }
-
-    [Fact]
-    [Trait("AC", "JWE-02")]
-    public void Decrypt_EveryKindOfFailure_GivesTheSameMessage()
-    {
-        var parts = TestJwe.Encrypt("4111111111111111", _keys.PublicKey).Split('.');
-        var tampered = (string[])parts.Clone();
-        tampered[3] = FlipFirstCharacter(tampered[3]);
-
-        var messages = new[]
-        {
-            Record.Exception(() => _decryptor.Decrypt("garbage"))!.Message,
-            Record.Exception(() => _decryptor.Decrypt(string.Join('.', tampered)))!.Message,
-            Record.Exception(() => _decryptor.Decrypt(TestJwe.Encrypt("4111111111111111", _keys.PublicKey, "unknown")))!.Message,
-        };
-
-        Assert.Single(messages.Distinct());
-    }
-
-    private static void AssertInvalidEncryptedPan(Action decrypt)
+    private static ApiException AssertInvalidEncryptedPan(Action decrypt)
     {
         var exception = Assert.IsType<ApiException>(Record.Exception(decrypt));
         Assert.Equal(StatusCodes.Status400BadRequest, exception.StatusCode);
         Assert.Equal(ErrorCodes.InvalidEncryptedPan, exception.Code);
+        Assert.True(exception.IsRejection);
+        return exception;
     }
-
-    private static string FlipFirstCharacter(string base64Url) => (base64Url[0] == 'A' ? 'B' : 'A') + base64Url[1..];
 }

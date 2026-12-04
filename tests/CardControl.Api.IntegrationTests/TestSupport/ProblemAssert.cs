@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace CardControl.Api.IntegrationTests.TestSupport;
 
@@ -23,5 +24,20 @@ public static class ProblemAssert
         Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("traceId").GetString()), "traceId is missing");
 
         return body;
+    }
+
+    /// <summary>The <c>traceId</c> of an error body: it is also in the API's log entry for the request.</summary>
+    public static string TraceIdOf(string problemBody)
+    {
+        using var document = JsonDocument.Parse(problemBody);
+        return document.RootElement.GetProperty("traceId").GetString()!;
+    }
+
+    /// <summary>The error body with the one field that must differ between two requests removed.</summary>
+    public static string WithoutTraceId(string problemBody)
+    {
+        var problem = JsonNode.Parse(problemBody)!.AsObject();
+        problem.Remove("traceId");
+        return problem.ToJsonString();
     }
 }

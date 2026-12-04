@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,6 +22,9 @@ public sealed class JweDecryptor(JweKeyStore keys)
     private const int ContentKeyBytes = 32;
     private const int IvBytes = 12;
     private const int TagBytes = 16;
+
+    private static readonly SearchValues<char> Base64UrlAlphabet =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -47,14 +51,16 @@ public sealed class JweDecryptor(JweKeyStore keys)
             throw new InvalidJweException();
 
         var encodedHeader = parts[0];
-        var kid = ReadHeader(Base64Url.DecodeFromChars(encodedHeader));
+        var kid = ReadHeader(Decode(encodedHeader));
         if (!keys.TryGetKey(kid, out var key))
             throw new InvalidJweException();
 
-        var encryptedKey = Base64Url.DecodeFromChars(parts[1]);
-        var iv = Base64Url.DecodeFromChars(parts[2]);
-        var ciphertext = Base64Url.DecodeFromChars(parts[3]);
-        var tag = Base64Url.DecodeFromChars(parts[4]);
+        var encryptedKey = Decode(parts[1]);
+        var iv = Decode(parts[2]);
+        var ciphertext = Decode(parts[3]);
+        var tag = Decode(parts[4]);
+        // AesGcm refuses these sizes too (with an exception that is caught below), so no test can tell this line
+        // from its absence. It is here so the sizes are stated next to the others and not left to a library detail.
         if (iv.Length != IvBytes || tag.Length != TagBytes)
             throw new InvalidJweException();
 
@@ -82,7 +88,22 @@ public sealed class JweDecryptor(JweKeyStore keys)
         }
     }
 
-    /// <summary>Checks <c>alg</c> and <c>enc</c> and returns the <c>kid</c>.</summary>
+    /// <summary>
+    /// Decodes one part, strictly: base64url without padding and without anything else (RFC 7515 section 2). .NET's
+    /// decoder accepts <c>=</c> padding and skips white space, so a part with either would decode to the same bytes
+    /// and the JWE would be accepted in a form the partner should never have sent.
+    /// </summary>
+    private static byte[] Decode(string part) =>
+        part.AsSpan().ContainsAnyExcept(Base64UrlAlphabet) ? throw new InvalidJweException() : Base64Url.DecodeFromChars(part);
+
+    /// <summary>
+    /// Checks <c>alg</c> and <c>enc</c>, refuses a <c>zip</c> or <c>crit</c> header, and returns the <c>kid</c>.
+    /// </summary>
+    /// <remarks>
+    /// <c>zip</c> would make the plaintext compressed, which this API doesn't decompress. <c>crit</c> lists extensions
+    /// the recipient must understand, and this API understands none, so RFC 7516 says to reject the JWE. Either
+    /// property is refused whatever its value, even <c>null</c>.
+    /// </remarks>
     private static string ReadHeader(byte[] headerJson)
     {
         using var header = JsonDocument.Parse(headerJson);
@@ -90,7 +111,9 @@ public sealed class JweDecryptor(JweKeyStore keys)
 
         if (root.ValueKind != JsonValueKind.Object
             || ReadString(root, "alg") != Algorithm
-            || ReadString(root, "enc") != Encryption)
+            || ReadString(root, "enc") != Encryption
+            || root.TryGetProperty("zip", out _)
+            || root.TryGetProperty("crit", out _))
             throw new InvalidJweException();
 
         return ReadString(root, "kid") ?? throw new InvalidJweException();
