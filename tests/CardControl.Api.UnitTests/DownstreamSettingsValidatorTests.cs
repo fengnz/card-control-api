@@ -78,4 +78,83 @@ public class DownstreamSettingsValidatorTests
             "http://localhost:5070/gateway/tokens",
             new Uri(new Uri("http://localhost:5070/gateway/tokenisation"), "tokens").ToString());
     }
+
+    // ---- CFG-06: timeouts, the request budget and the retry delay ----
+
+    private static ValidateOptionsResult ValidateTimeout(string setting, TimeSpan value) => setting switch
+    {
+        "Tokenisation:Timeout" => Validator.Validate(null, new TokenisationSettings { BaseUrl = "http://localhost:5070/", Timeout = value }),
+        "CardPlatform:Timeout" => Validator.Validate(null, new CardPlatformSettings { BaseUrl = "http://localhost:5080/", Timeout = value }),
+        "Downstream:RequestBudget" => Validator.Validate(null, new DownstreamSettings { RequestBudget = value }),
+        "Downstream:RetryDelay" => Validator.Validate(null, new DownstreamSettings { RetryDelay = value }),
+        _ => throw new ArgumentOutOfRangeException(nameof(setting), setting, "Unknown setting."),
+    };
+
+    [Fact]
+    [Trait("AC", "CFG-06")]
+    public void Validate_DefaultTimeoutsBudgetAndRetryDelay_ReturnsSuccess()
+    {
+        Assert.True(Validator.Validate(null, new TokenisationSettings { BaseUrl = "http://localhost:5070/" }).Succeeded);
+        Assert.True(Validator.Validate(null, new CardPlatformSettings { BaseUrl = "http://localhost:5080/" }).Succeeded);
+        Assert.True(Validator.Validate(null, new DownstreamSettings()).Succeeded);
+    }
+
+    [Fact]
+    [Trait("AC", "CFG-06")]
+    public void Defaults_TimeoutsBudgetAndRetryDelay_AreTheOnesInTheDesign()
+    {
+        // Design §6.
+        Assert.Equal(TimeSpan.FromSeconds(3), new TokenisationSettings().Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(5), new CardPlatformSettings().Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(10), new DownstreamSettings().RequestBudget);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), new DownstreamSettings().RetryDelay);
+    }
+
+    [Theory]
+    [Trait("AC", "CFG-06")]
+    [InlineData("Tokenisation:Timeout", "00:00:00.001")]
+    [InlineData("Tokenisation:Timeout", "00:02:00")] // the longest allowed
+    [InlineData("CardPlatform:Timeout", "00:00:00.001")]
+    [InlineData("CardPlatform:Timeout", "00:02:00")]
+    [InlineData("Downstream:RequestBudget", "00:00:00.001")]
+    [InlineData("Downstream:RequestBudget", "00:02:00")]
+    [InlineData("Downstream:RetryDelay", "00:00:00")] // no pause is allowed: tests use it
+    [InlineData("Downstream:RetryDelay", "00:00:10")] // the longest allowed
+    public void Validate_TimeoutBudgetOrRetryDelayInsideItsLimits_ReturnsSuccess(string setting, string value)
+    {
+        var result = ValidateTimeout(setting, TimeSpan.Parse(value));
+
+        Assert.True(result.Succeeded, Failures(result));
+    }
+
+    [Theory]
+    [Trait("AC", "CFG-06")]
+    [InlineData("Tokenisation:Timeout", "00:00:00")]
+    [InlineData("Tokenisation:Timeout", "-00:00:01")]
+    [InlineData("Tokenisation:Timeout", "00:02:00.001")]
+    [InlineData("CardPlatform:Timeout", "00:00:00")]
+    [InlineData("CardPlatform:Timeout", "-00:00:01")]
+    [InlineData("CardPlatform:Timeout", "00:02:00.001")]
+    [InlineData("Downstream:RequestBudget", "00:00:00")]
+    [InlineData("Downstream:RequestBudget", "-00:00:01")]
+    [InlineData("Downstream:RequestBudget", "00:02:00.001")]
+    [InlineData("Downstream:RetryDelay", "-00:00:00.001")]
+    [InlineData("Downstream:RetryDelay", "00:00:10.001")]
+    public void Validate_TimeoutBudgetOrRetryDelayOutsideItsLimits_ReturnsFailureThatNamesTheSetting(string setting, string value)
+    {
+        var result = ValidateTimeout(setting, TimeSpan.Parse(value));
+
+        Assert.True(result.Failed);
+        Assert.Contains(setting, Failures(result));
+    }
+
+    [Fact]
+    [Trait("AC", "CFG-06")]
+    public void Validate_BadBaseUrlAndBadTimeout_ReportsBoth()
+    {
+        var result = Validator.Validate(null, new CardPlatformSettings { BaseUrl = "http://localhost:5080", Timeout = TimeSpan.Zero });
+
+        Assert.Contains("CardPlatform:BaseUrl", Failures(result));
+        Assert.Contains("CardPlatform:Timeout", Failures(result));
+    }
 }

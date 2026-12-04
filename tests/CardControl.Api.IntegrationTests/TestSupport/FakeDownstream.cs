@@ -23,8 +23,17 @@ public sealed class FakeDownstream : HttpMessageHandler
     /// <summary>The corporate the fake card platform says the card belongs to. <c>null</c> is a card with no corporate.</summary>
     public string? CardCorporateId { get; set; } = DefaultCorporateId;
 
-    /// <summary>Replaces the default answer. It runs after the request has been recorded.</summary>
-    public Func<HttpRequestMessage, HttpResponseMessage>? Respond { get; set; }
+    /// <summary>
+    /// Replaces the default answer. It runs after the request has been recorded. Returning <c>null</c> gives the
+    /// default answer for that request, so a test can fail one call and leave the others healthy.
+    /// </summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? Respond { get; set; }
+
+    /// <summary>
+    /// Like <see cref="Respond"/>, but it can take time or never finish. It gets the token of the request, so an
+    /// answer that never comes ends when the API's timeout cancels the call. Wins over <see cref="Respond"/>.
+    /// </summary>
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? RespondAsync { get; set; }
 
     public IReadOnlyList<RecordedRequest> Requests
     {
@@ -40,6 +49,7 @@ public sealed class FakeDownstream : HttpMessageHandler
         lock (_gate)
             _requests.Clear();
         Respond = null;
+        RespondAsync = null;
         CardCorporateId = DefaultCorporateId;
     }
 
@@ -49,7 +59,8 @@ public sealed class FakeDownstream : HttpMessageHandler
         lock (_gate)
             _requests.Add(new RecordedRequest(request.Method, request.RequestUri!.AbsolutePath, body));
 
-        return Respond?.Invoke(request) ?? HealthyAnswer(request);
+        var answer = RespondAsync is null ? Respond?.Invoke(request) : await RespondAsync(request, cancellationToken);
+        return answer ?? HealthyAnswer(request);
     }
 
     /// <summary>What the tokenisation API answers for a valid PAN.</summary>

@@ -1,6 +1,7 @@
 using System.Net;
 using CardControl.Api.Cards;
 using CardControl.Api.Errors;
+using Microsoft.Extensions.Options;
 
 namespace CardControl.Api.Downstream;
 
@@ -8,30 +9,65 @@ namespace CardControl.Api.Downstream;
 /// The bank's card platform. It works by card token only, and keeps the audit trail: every lock and unlock is
 /// recorded against the initiating user this client sends.
 /// </summary>
-public sealed class CardPlatformClient(HttpClient http)
+public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller, IOptions<CardPlatformSettings> settings)
 {
-    /// <summary>
-    /// Reads the card. The platform doesn't record a read in its audit trail. An unknown card token is a 404
-    /// <see cref="CardErrors.NotFound"/>; any other failure is the stopgap 502 until step 7.
-    /// </summary>
-    public Task<CardPlatformCard> GetAsync(string cardToken, CancellationToken cancellationToken) =>
-        DownstreamErrors.ReadAsync<CardPlatformCard>(
-            () => http.GetAsync($"cards/{Uri.EscapeDataString(cardToken)}", cancellationToken),
-            cancellationToken,
-            onFailure: (failure, _) => Task.FromResult(failure.StatusCode == HttpStatusCode.NotFound ? CardErrors.NotFound() : null));
+    private const string CardNotFoundCode = "CardNotFound";
+    private const string CardAlreadyLockedCode = "CardAlreadyLocked";
+    private const string CardNotLockedCode = "CardNotLocked";
+    private const string CardCancelledCode = "CardCancelled";
+    private const string InvalidRequestCode = "InvalidRequest";
+    private const string ServiceUnavailableCode = "ServiceUnavailable";
 
+    /// <summary>The error codes the card platform is known to send. Any other is logged as <c>Unrecognised</c>.</summary>
+    private static readonly IReadOnlySet<string> RecognisedCodes = new HashSet<string>
+    {
+        CardNotFoundCode, CardAlreadyLockedCode, CardNotLockedCode, CardCancelledCode, InvalidRequestCode, ServiceUnavailableCode,
+    };
+
+    /// <summary>
+    /// Reads the card. The platform doesn't record a read in its audit trail, and a read is safe to repeat, so it is
+    /// retried once. An unknown card token is a 404 <see cref="CardErrors.NotFound"/>.
+    /// </summary>
+    public async Task<CardPlatformCard> GetAsync(string cardToken, DownstreamBudget budget)
+    {
+        var call = new DownstreamCall(
+            Service: "card platform",
+            Operation: "get card",
+            AttemptTimeout: settings.Value.Timeout,
+            Idempotent: true,
+            Send: cancellationToken => SendAsync(HttpMethod.Get, $"cards/{Uri.EscapeDataString(cardToken)}", content: null, cancellationToken),
+            RecognisedCodes: RecognisedCodes,
+            Recognise: (status, _) => status == HttpStatusCode.NotFound ? CardErrors.NotFound() : null);
+
+        return await caller.SendAsync<CardPlatformCard>(call, budget, _ => true);
+    }
+
+    /// <summary>
+    /// Locks or unlocks the card. Never retried: the API can't tell whether a timed-out attempt was applied, and every
+    /// attempt adds an audit entry (design D8).
+    /// </summary>
     public async Task<CardPlatformCard> ChangeAsync(
-        CardAction action, string cardToken, string initiatingUser, string channel, CancellationToken cancellationToken)
+        CardAction action, string cardToken, string initiatingUser, string channel, DownstreamBudget budget)
     {
         var path = $"cards/{Uri.EscapeDataString(cardToken)}/{(action == CardAction.Lock ? "lock" : "unlock")}";
+        var call = new DownstreamCall(
+            Service: "card platform",
+            Operation: action == CardAction.Lock ? "lock card" : "unlock card",
+            AttemptTimeout: settings.Value.Timeout,
+            Idempotent: false,
+            Send: cancellationToken => SendAsync(HttpMethod.Post, path, JsonContent.Create(new ChangeRequest(initiatingUser, channel)), cancellationToken),
+            RecognisedCodes: RecognisedCodes,
+            Recognise: (_, _) => null,
+            OutcomeUnknownOnTimeout: true);
 
-        var card = await DownstreamErrors.ReadAsync<CardPlatformCard>(
-            () => http.PostAsJsonAsync(path, new ChangeRequest(initiatingUser, channel), cancellationToken),
-            cancellationToken);
+        return await caller.SendAsync<CardPlatformCard>(
+            call, budget, card => card.Status is not null && card.MaskedPan is not null && card.UpdatedAt is not null);
+    }
 
-        return card.Status is null || card.MaskedPan is null || card.UpdatedAt is null
-            ? throw DownstreamErrors.Unexpected()
-            : card;
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 
     private sealed record ChangeRequest(string InitiatingUser, string Channel);

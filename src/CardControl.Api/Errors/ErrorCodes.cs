@@ -13,5 +13,7 @@ public static class ErrorCodes
     public const string InvalidEncryptedPan = "InvalidEncryptedPan";
     public const string InvalidPan = "InvalidPan";
     public const string DownstreamError = "DownstreamError";
+    public const string DownstreamUnavailable = "DownstreamUnavailable";
+    public const string DownstreamTimeout = "DownstreamTimeout";
     public const string InternalError = "InternalError";
 }

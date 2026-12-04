@@ -65,6 +65,25 @@ public class ConfigTests
         Assert.Contains(setting, message);
     }
 
+    // ---- CFG-06: timeouts, the request budget and the retry delay ----
+
+    [Theory]
+    [Trait("AC", "CFG-06")]
+    [InlineData("Tokenisation:Timeout", "00:00:00")]
+    [InlineData("Tokenisation:Timeout", "00:05:00")]
+    [InlineData("CardPlatform:Timeout", "-00:00:01")]
+    [InlineData("Downstream:RequestBudget", "00:00:00")]
+    [InlineData("Downstream:RetryDelay", "00:01:00")]
+    [InlineData("Downstream:RetryDelay", "-00:00:01")]
+    public void Startup_fails_when_a_downstream_timeout_budget_or_retry_delay_is_out_of_range(string setting, string value)
+    {
+        using var factory = new ApiFactory(new Dictionary<string, string?> { [setting] = value });
+
+        var message = StartupFailureMessage(factory);
+
+        Assert.Contains(setting, message);
+    }
+
     /// <summary>
     /// The reason for the trailing-slash rule: a base URL with a path keeps it when a request path is added, so the
     /// API can sit behind a gateway prefix.

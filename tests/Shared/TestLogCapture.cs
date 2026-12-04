@@ -22,6 +22,13 @@ public sealed class TestLogCapture : ILoggerProvider
         }
     }
 
+    /// <summary>Forgets what was logged so far, for a test that shares a host with others and checks "what this request logged".</summary>
+    public void Clear()
+    {
+        lock (_gate)
+            _entries.Clear();
+    }
+
     public ILogger CreateLogger(string categoryName) => new CaptureLogger(this, categoryName);
 
     public void Dispose()

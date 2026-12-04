@@ -1,19 +1,20 @@
 using CardControl.Api.Downstream;
 using CardControl.Api.Entitlement;
 using CardControl.Api.Security.Jwe;
+using Microsoft.Extensions.Options;
 
 namespace CardControl.Api.Cards;
 
 /// <summary>Locks or unlocks a card for the partner: decrypt the PAN, exchange it for a card token, change the card.</summary>
 /// <remarks>
-/// Not here yet, by plan (design §10): downstream error mapping, timeouts and retries (step 7), and the <c>Pan</c>
-/// type (step 8). Until those are done this API must not be exposed.
+/// Not here yet, by plan (design §10): the <c>Pan</c> type (step 8). Until that is done this API must not be exposed.
 /// </remarks>
 public sealed class CardActionService(
     EntitlementPolicy entitlement,
     JweDecryptor decryptor,
     TokenisationClient tokenisation,
     CardPlatformClient cardPlatform,
+    IOptions<DownstreamSettings> downstream,
     ILogger<CardActionService> logger)
 {
     public async Task<CardSummary> ExecuteAsync(
@@ -25,15 +26,18 @@ public sealed class CardActionService(
         // The PAN lives only in this method and is only sent to the tokenisation API. Never log it.
         var pan = decryptor.Decrypt(input.EncryptedPan);
         PanFormat.EnsureValid(pan);
-        var cardToken = await tokenisation.TokeniseAsync(pan, cancellationToken);
+
+        // One budget for every downstream call of this request, retries included (design §5).
+        using var budget = new DownstreamBudget(cancellationToken, downstream.Value.RequestBudget);
+        var cardToken = await tokenisation.TokeniseAsync(pan, budget);
 
         // The allow-list says which corporates the partner may name. This says the card really belongs to the one it
         // named. The platform doesn't audit a read, and a card that fails here is never changed.
-        var found = await cardPlatform.GetAsync(cardToken, cancellationToken);
+        var found = await cardPlatform.GetAsync(cardToken, budget);
         entitlement.EnsureOwns(found.CorporateId, input.CorporateId);
 
         // The channel is the authenticated partner, taken from the token and not from anything the caller sent.
-        var card = await cardPlatform.ChangeAsync(action, cardToken, input.InitiatingUser, partner, cancellationToken);
+        var card = await cardPlatform.ChangeAsync(action, cardToken, input.InitiatingUser, partner, budget);
 
         logger.LogInformation(
             "Card {Action} succeeded for partner {Partner}, corporate {CorporateId}, initiating user {InitiatingUser}, card token {CardToken}",

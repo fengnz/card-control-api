@@ -1,6 +1,6 @@
 # Card Control API – Design
 
-**Status:** Draft · **Last updated:** 2026-12-03
+**Status:** Draft · **Last updated:** 2026-12-04
 
 ## 1. Scope
 
@@ -9,6 +9,7 @@ The first slice of the bank's partner-facing Card Control API: an external partn
 - **In scope:** lock and unlock endpoints, partner authentication and authorisation, PAN decryption, entitlement, passing the initiating user to the card platform's audit trail, automated tests.
 - **Out of scope:** other card operations (status, cancel), storage in this API, rate limiting, deployment manifests (see §9).
 - The starter kit (mock identity provider, tokenisation stub, card platform stub, jwe-tool) lives unchanged in `starter/`, as its README asks. This API and its tests live alongside it in `src/` and `tests/`.
+- **Downstream** means a service this API calls, as the request flows on from the partner: the tokenisation API and the card platform. It never means the partner.
 
 ## 2. API contract
 
@@ -212,9 +213,13 @@ Downstream error bodies are never passed through to the partner or written to lo
 
 **Timeouts and retries**
 
-- Each attempt has a timeout from configuration (tokenisation 3 s, card platform 5 s), and all downstream calls for one partner request share an overall budget of 10 s. The `HttpClient` default of 100 s is far too long, and the card platform's fault injection can add up to 120 s.
-- Only idempotent calls are retried: `POST /tokens` (the same PAN always gets the same token) and `GET /cards/{cardToken}`. At most one retry, with backoff, on 503, timeouts and connection failures.
-- **Lock and unlock are never retried automatically.** In general the API can't tell whether a timed-out attempt was applied, and every attempt adds an audit entry. (The stub injects its faults before applying a change, but a real platform gives no such guarantee.) The partner can retry instead (§2).
+- Each attempt has a timeout from configuration (tokenisation 3 s, card platform 5 s), and all downstream calls for one partner request share an overall budget of 10 s, which starts when the first downstream call does. The `HttpClient` default of 100 s is far too long, and the card platform's fault injection can add up to 120 s. A timeout covers reading the answer as well as getting it, and an attempt never outlives the budget.
+- Only idempotent calls are retried: `POST /tokens` (the same PAN always gets the same token) and `GET /cards/{cardToken}`. At most one retry, after `Downstream:RetryDelay` (200 ms), on a 503, a timeout or a connection failure. Any other answer, a 500 included, is not retried: it is either a real answer or not one a second try would change. If the budget runs out during the pause or the second attempt, the answer is 504 and there is no further attempt.
+- **Lock and unlock are never retried automatically.** In general the API can't tell whether a timed-out attempt was applied, and every attempt adds an audit entry. (The stub injects its faults before applying a change, but a real platform gives no such guarantee.) The partner can retry instead (§2). So a 504 for a lock or unlock says that the outcome is unknown and that repeating the request is safe, because it either succeeds or returns 409.
+- A partner who disconnects ends the downstream calls and isn't logged as a timeout: a cancellation by the caller is told apart from the budget running out.
+- A 2xx answer must be JSON with the fields this API needs. One that isn't is a 502, not a retry. An error body is read only if it is JSON and at most 64 KiB, and only for its `code`; only a code on the call's list of known codes is looked at, and the rest are treated as no code.
+
+**What is logged.** Each failed attempt is one entry with the service, the call, the attempt number, the outcome, the status and the recognised code. It is a Warning for a 503, a timeout, a connection failure and an answer the API doesn't know, Information for an answer it does know (409, 422 and the 404s) and Error where the answer means this API did something wrong (the card platform's 400). For a connection failure only the exception's type name is logged, never its message or the address in it.
 
 ## 6. Configuration
 
@@ -230,10 +235,13 @@ Environment variables override the settings files. The variable name is the key 
 | `CardPlatform:BaseUrl` | `http://localhost:5080/` | In-cluster service URL |
 | `CardPlatform:Timeout` | `00:00:05` | `00:00:05` |
 | `Downstream:RequestBudget` | `00:00:10` | `00:00:10` |
+| `Downstream:RetryDelay` | `00:00:00.200` | `00:00:00.200` |
 | `Partners:0:ClientId` | `partner-app` | Per partner |
 | `Partners:0:AllowedCorporates` | `CORP-1001`, `CORP-2002` | Per partner |
 | `Jwe:Keys:0:Kid` | `bank-dev-1` | Current key ID |
 | `Jwe:Keys:0:PrivateKeyPath` | `../../starter/.dev-keys/bank-dev-1.private.pem` | Replaced by Key Vault (§4.2) |
+
+The timeouts, the budget and the retry delay have these values as defaults in code, so the settings file needn't repeat them; the tests set the retry delay to zero. Each timeout and the budget must be above zero and at most 2 minutes, and the retry delay from zero to 10 seconds.
 
 Base URLs must end with `/`, and request paths must not start with `/`. Otherwise part of the base path is silently dropped when the two are combined.
 
@@ -243,7 +251,7 @@ Relative file paths are resolved against the API's content root. Under `dotnet r
 
 | Layer | Covers | How |
 |---|---|---|
-| Unit | JWE decryption, PAN rules, entitlement, input rules, settings validation, error mapping, `Pan` masking | xUnit, in `tests/CardControl.Api.UnitTests`: no host, no network, and a reference to the API project only |
+| Unit | JWE decryption, PAN rules, entitlement, input rules, settings validation, timeouts, retries and the request budget of downstream calls, error mapping, `Pan` masking | xUnit, in `tests/CardControl.Api.UnitTests`: no host, no network, and a reference to the API project only |
 | Integration with the real stubs | Main flows: success, entitlement with the seed cards, the audit trail, the card platform's 404, 409 and 422, injected 503s | In `tests/CardControl.Api.IntegrationTests`. `WebApplicationFactory` hosts the API and both stubs in the test process; the API's HTTP clients are routed to the stubs' in-memory servers |
 | Integration with fakes | What the stubs can't produce precisely: timeouts, unexpected or unreadable responses, a 400 from the card platform, retries | The same project. A fake `HttpMessageHandler` |
 | Smoke | The whole system as separate processes, including the real identity provider and jwe-tool | `dotnet run scripts/smoke.cs` against the running services (§7.3); not part of `dotnet test` |
@@ -291,12 +299,14 @@ Each criterion is one testable statement, and every criterion has at least one a
 | AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
 | AUD-02 | A request the API rejects (validation, decryption, the card number checks, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service (other than the tokeniser's `InvalidPan`), isn't logged as a rejection | Fakes, Unit |
 | DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text | Stubs |
-| DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes |
-| DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry | Fakes |
-| DS-04 | A downstream call doesn't respond within its timeout | 504 `DownstreamTimeout` | Fakes |
-| DS-05 | A downstream service returns an unexpected status or an unreadable body | 502 `DownstreamError` | Fakes |
+| DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes, Unit |
+| DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry. A second 503 or a lost connection is 503 after that one retry. Not retried: lock and unlock, and any answer that isn't a 503 | Fakes, Unit |
+| DS-04 | A downstream call doesn't respond within its timeout (the body counts as part of the answer) | 504 `DownstreamTimeout`, after one retry for tokenisation and the card lookup. For lock and unlock the call is sent once and the error says that the outcome is unknown | Fakes, Unit |
+| DS-05 | A downstream service returns an unexpected status or an unreadable, incomplete or oversized body | 502 `DownstreamError`; not retried. An error code the API doesn't know is treated as no code | Fakes, Unit |
 | DS-06 | The card platform returns 400 to a lock or unlock | 500 `InternalError` | Fakes |
 | DS-07 | The tokeniser returns an error whose body contains the PAN | The PAN appears in neither the response nor the logs | Fakes |
+| DS-08 | The budget for the request runs out (the tokenisation and the card lookup together take longer than it), or the partner disconnects | The budget running out is 504 `DownstreamTimeout` and the next call, the change included, is never sent. A partner who disconnects ends the calls and isn't logged as a timeout | Fakes, Unit |
+| DS-09 | A downstream call fails, or is refused with an error the API knows | One log entry for each attempt with the service, the call, the attempt, the outcome, the status and the recognised code, at the level in §5. An unrecognised code is logged as `Unrecognised`; no body text, no exception message and no address | Fakes, Unit |
 | PAN-01 | Every scenario in this table | No log entry (message, state or exception) and no response body contains the PAN | Stubs, Fakes |
 | PAN-02 | `Pan.ToString()`, string interpolation, and a record containing a `Pan` | Only the last four digits are visible | Unit |
 | ERR-01 | Any error response, including 401 and 403 | `application/problem+json` with `status`, `code` and `traceId` | Fakes |
@@ -307,6 +317,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 | CFG-03 | The private key file is missing | The app fails at startup with a message that names the setting | Fakes, Unit |
 | CFG-04 | No partner is configured, or a client ID is blank or repeated, or a partner has no corporates, or a corporate is blank, too long, has a control character or is repeated | The app fails at startup with a message that names the setting | Fakes, Unit |
 | CFG-05 | The token validation settings are wrong: the authority isn't an absolute http(s) URL, the audience is blank, or the clock skew is below zero or above 5 minutes | The app fails at startup with a message that names the setting | Unit |
+| CFG-06 | The downstream settings are wrong: a timeout or the budget is zero, negative or above 2 minutes, or the retry delay is negative or above 10 seconds | The app fails at startup with a message that names the setting | Fakes, Unit |
 
 ### 7.2 Writing the tests
 
@@ -445,3 +456,4 @@ Each step lands as one to three commits with the tests for its acceptance criter
 | D20 | 2026-12-04 | `scripts/demo.cs` is a separate script from `smoke.cs`. It prints the public seed test PANs and two tokens on its own console but makes no JWE; it prints the jwe-tool command instead. On exit it scans the API's log for PANs and token-shaped text | The two have different jobs: smoke checks the system and exits, the demo keeps the system up for someone to use. Starting four services and stopping them reliably is the hard part, so only the demo does it and smoke runs against whatever is up. Printing the test PANs and the tokens bends the spirit of "never echo a PAN" in CLAUDE.md, which is about the API; here they are the starter's public test numbers and throwaway development tokens, on the script's own console and never in a service log. The JWE is left to the person trying it, so the script makes no encrypted card number at all. The log scan replaces smoke's "watch the API's console" for this flow, and reports line numbers, not the text it found |
 | D21 | 2026-12-04 | JWE parts are decoded strictly, and the wrong JWEs in the tests are built by hand with a valid tag | The matrix of JWE-02 found that .NET's `Base64Url` decoder accepts `=` padding and skips white space, so a JWE with either in its encrypted key, IV, ciphertext or tag was accepted in a form RFC 7515 doesn't allow. The API now refuses any character outside the base64url alphabet before decoding. A test that edits a library-made JWE can't show that a header rule works, because the edit breaks the tag check (the header is the additional authenticated data) and the JWE is refused either way. So each wrong JWE is built with a tag that is correct for the header it carries; only the rule under test can refuse it, and removing the rule makes it decrypt. One check is left that no test can tell apart: the explicit IV and tag length check, which `AesGcm` repeats by throwing |
 | D22 | 2026-12-04 | What decrypts is judged as a card number, not as a JWE: anything that isn't 12–19 ASCII digits, including bytes that aren't valid UTF-8, is 400 `InvalidPan`. Nothing is trimmed. The Luhn check stays with the tokenisation API, and its refusal is the same 400 `InvalidPan`. Both are security events | (1) Invalid UTF-8 used to be `InvalidEncryptedPan`, which sends a partner who encoded the number as UTF-16 off to check their key. The tag has already authenticated the bytes by then, so refusing them as a bad JWE protects nothing. The decryptor decodes without throwing: bad bytes become U+FFFD, which is never a digit, so the format check refuses them. (2) The tokeniser trims, but this API doesn't, so what the partner meant to send is what the tokeniser gets, and "4111 1111 1111 1111" is refused. (3) The bank's card number rules stay in one place, and the same fixed text answers both checks, so the partner can't tell them apart. (4) Neither refusal reaches the card platform's audit trail, so both are logged like the other refusals; D17's four places are five. (5) A small `PanFormat` class does the format check. The `Pan` type with masking is step 8 and will use it. The tokeniser's error is read only for its `code`, which is compared and dropped, never kept, logged or returned: that is the first row of §5, done early because JWE-04 needs it. Any other tokeniser error is still the 502 stopgap until step 7 |
+| D23 | 2026-12-04 | Timeouts, retries and the request budget are a small `DownstreamCaller` of our own, not Polly (`Microsoft.Extensions.Http.Resilience`). "Downstream" keeps its name, defined in §1 | (1) The rules are about the call, not the client: the card platform client makes a GET that is retried and a lock that never is, so a pipeline per client would need a rule for each request, and one budget shared by all the calls of a request isn't a Polly idea. (2) A package would sit on the PAN path, as D2 decided for the JWE. (3) It is about 150 lines, tested without a host (`DownstreamCallerTests`). Polly is the better route if more policies come, such as the circuit breaker in §9. (4) Each attempt has its own timeout, a linked cancellation token, and `HttpClient.Timeout` is infinite. The budget is a small object that tells a partner who went away (the cancellation goes on, it is never a 504) from a budget that ran out (504), because both arrive as a cancellation. (5) The retry waits `Downstream:RetryDelay` so a service that just failed isn't asked again at once; it is a setting so the tests set it to zero. (6) Only a status the API knows, with a code it knows, is mapped. Anything else is 502, and the code is logged as `Unrecognised`, because a code from a service that echoes its input could carry the PAN. The error body is read only if it is JSON and at most 64 KiB, and only for its `code`. (7) The word "downstream" can be read two ways, the direction of the request or the direction of dependence, and the brief already uses it for these two services. It was kept, with its meaning stated once in §1, and the public codes `DownstreamError`, `DownstreamUnavailable` and `DownstreamTimeout` are unchanged. A timed-out lock or unlock says that the outcome is unknown, because the API can't tell whether the card platform applied it |

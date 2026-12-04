@@ -62,6 +62,8 @@ public class ApiFactory : WebApplicationFactory<Program>
             {
                 [$"Jwe:Keys:0:{nameof(Security.Jwe.JweKeySettings.Kid)}"] = TestJweKeys.Kid,
                 [$"Jwe:Keys:0:{nameof(Security.Jwe.JweKeySettings.PrivateKeyPath)}"] = JweKeys.PrivateKeyPath,
+                // A retry doesn't wait in tests. The delay itself is tested in the unit tests.
+                [$"Downstream:{nameof(DownstreamSettings.RetryDelay)}"] = "00:00:00",
             };
             foreach (var (key, value) in _configurationOverrides)
                 settings[key] = value;
