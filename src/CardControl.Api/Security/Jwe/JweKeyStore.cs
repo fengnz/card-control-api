@@ -35,6 +35,7 @@ public sealed class JweKeyStore : IJweKeyStore, IDisposable
                 try
                 {
                     rsa.ImportFromPem(File.ReadAllText(ResolvePath(setting.PrivateKeyPath, contentRootPath)));
+                    ProveItCanUnwrap(rsa);
                 }
                 catch (Exception ex) when (ex is ArgumentException or CryptographicException or IOException)
                 {
@@ -59,6 +60,19 @@ public sealed class JweKeyStore : IJweKeyStore, IDisposable
             store.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// <c>ImportFromPem</c> also accepts a public key. That would load, and then every JWE would fail at request time
+    /// as an undecryptable one, so the mistake is found at startup instead: a key that can't undo its own
+    /// encryption isn't a private key. Also shows that OAEP with SHA-256, the padding the JWEs use, works with it.
+    /// </summary>
+    private static void ProveItCanUnwrap(RSA rsa)
+    {
+        var probe = RandomNumberGenerator.GetBytes(32);
+        var unwrapped = rsa.Decrypt(rsa.Encrypt(probe, RSAEncryptionPadding.OaepSHA256), RSAEncryptionPadding.OaepSHA256);
+        CryptographicOperations.ZeroMemory(probe);
+        CryptographicOperations.ZeroMemory(unwrapped);
     }
 
     /// <inheritdoc />
