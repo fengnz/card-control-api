@@ -43,7 +43,13 @@ public static class ApiDocumentation
     /// </summary>
     public static WebApplication UseApiDocumentationUi(this WebApplication app)
     {
-        app.UseSwaggerUI(options => options.SwaggerEndpoint(DocumentPath, "Card Control API v1"));
+        app.UseSwaggerUI(options =>
+        {
+            options.SwaggerEndpoint(DocumentPath, "Card Control API v1");
+            // The pasted token is kept (in the browser's local storage) across a page reload, so trying the API
+            // doesn't mean pasting it again every time. Development only, like everything here.
+            options.EnablePersistAuthorization();
+        });
         return app;
     }
 

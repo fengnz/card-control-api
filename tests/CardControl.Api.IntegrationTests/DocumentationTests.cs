@@ -76,6 +76,17 @@ public class DocumentationTests : IClassFixture<ApiFactory>
         Assert.Contains("/openapi/v1.json", await client.GetStringAsync("/swagger/index.js"));
     }
 
+    [Fact]
+    [Trait("AC", "DOC-01")]
+    public async Task Swagger_UI_keeps_the_pasted_token_when_the_page_is_reloaded()
+    {
+        using var client = _factory.CreateClient();
+
+        var script = await client.GetStringAsync("/swagger/index.js");
+
+        Assert.Contains("\"persistAuthorization\":true", script);
+    }
+
     // ---- DOC-02: any other environment ----
 
     [Theory]

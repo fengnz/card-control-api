@@ -25,3 +25,4 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 - If the design and the code disagree, or a decision changes, update docs/design.md (§8 assumptions, §11 decision log) rather than diverging silently.
 - Keep assumptions and shortcuts in docs/design.md §8 and §9. The README is written in step 9 and pulls them in, along with time spent and AI usage.
 - Run `dotnet test` before calling anything done.
+- `dotnet run scripts/demo.cs` starts every service for trying the API by hand and prints a token and the URLs. `dotnet run scripts/smoke.cs` runs the end-to-end checks against services that are already running (it resets the stubs' data). Run both from the repository root; stop the demo with Ctrl+C.
