@@ -84,7 +84,7 @@ A repeated lock or unlock returns 409, not 200 (see the open questions in §8). 
 
 ### OpenAPI and Swagger UI
 
-While the service runs in the Development environment, `/swagger` opens Swagger UI and `/openapi/v1.json` is the OpenAPI document behind it. In every other environment neither route is mapped: with a valid token they answer 404, and without one 401, like any route that doesn't exist (§4.1, D16). The document describes `lock` and `unlock`: the `X-Initiating-User` header, the request body, the success body, the error responses as Problem Details, and a bearer scheme, so the **Authorize** button sends a token. The error responses listed are the ones implemented so far; a step that adds a status code adds it to the document.
+While the service runs in the Development environment, `/swagger` opens Swagger UI and `/openapi/v1.json` is the OpenAPI document behind it. In every other environment neither route is mapped: with a valid token they answer 404, and without one 401, like any route that doesn't exist (§4.1, D16). The document describes `lock` and `unlock`: the `X-Initiating-User` header, the request body, the success body, the error responses as Problem Details, and a bearer scheme, so the **Authorize** button sends a token. Every error in the table above is listed, as Problem Details.
 
 To try a call: get a token from the mock identity provider and paste it into **Authorize**, make the `encryptedPan` with jwe-tool (the field's description says how), then use **Try it out**. `/healthz` is left out of the document.
 
@@ -203,11 +203,13 @@ The API never checks the card's status itself. If it rejected "already locked" o
 | `GET /cards/{cardToken}` | 200 and the corporate matches | Continue |
 | `GET /cards/{cardToken}` | 200 with another or no corporate, or 404 | 404 `CardNotFound` |
 | `POST /cards/{cardToken}/lock` or `/unlock` | 200 | 200 with the card summary |
-| `POST /cards/{cardToken}/lock` or `/unlock` | 404, 409 or 422 | Same status and `code` |
-| `POST /cards/{cardToken}/lock` or `/unlock` | 400 `InvalidRequest` | 500 `InternalError`: the API validates input first, so this is a bug |
+| `POST /cards/{cardToken}/lock` or `/unlock` | 404 `CardNotFound`, 409 `CardAlreadyLocked` or `CardNotLocked`, 422 `CardCancelled` | Same status and `code`, with this API's own fixed title |
+| `POST /cards/{cardToken}/lock` or `/unlock` | 400 `InvalidRequest` | 500 `InternalError`: the API validates input first, so this is a bug. Logged as an Error with the status and code |
 | Any | 503 or connection failure | 503 `DownstreamUnavailable` |
 | Any | Timeout | 504 `DownstreamTimeout` |
 | Any | Any other or unreadable response | 502 `DownstreamError` |
+
+A status counts only together with its code. A 409 with `CardCancelled`, a 404 or 422 with no code, or a 403 are answers the API doesn't know, so they are a 502 like any other unexpected answer. The card platform records its own 404, 409 and 422 in its audit trail, so none of them is a security event of this API (§4.4). A 404 on the change, after the read found the card, means the card was removed in between; the partner gets the same `CardNotFound`.
 
 Downstream error bodies are never passed through to the partner or written to logs. Only the status and a recognised `code` are logged; any other code is logged as `Unrecognised`. The tokenisation API is the one service that receives the PAN, so an error that echoed it must not reach the logs.
 
@@ -260,6 +262,8 @@ The unit tests check a rule at its edges (every length limit, every bad characte
 
 Integration tests use tokens signed with a test key instead of the mock identity provider, generate their own JWE keys, and scan logs with `TestLogCapture`. So `dotnet test` needs no running services, no `.dev-keys/` and no network access.
 
+The in-memory connection to a stub is wrapped so that a call the API has cancelled, for example on a timeout, gives no response, as a real connection the client has closed wouldn't. Without it the in-memory server answers a cancelled request with a 499 that races with the cancellation, and a timeout can look like an unexpected answer.
+
 To host the stubs, the test project references `starter/tokenisation-stub` and `starter/card-platform-stub` with an alias (for example `Aliases="CardPlatformStub"`), because each stub declares `Program` and its other public types in the global namespace. Every test gets fresh stub instances, so the seed data starts clean, and fault injection uses the card platform's own `PUT /admin/faults`. The starter kit itself isn't modified.
 
 ### 7.1 Acceptance criteria
@@ -293,17 +297,17 @@ Each criterion is one testable statement, and every criterion has at least one a
 | JWE-04 | 4111111111111112 (fails the tokeniser's Luhn check), lock or unlock | 400 `InvalidPan`, the same body as JWE-03 apart from `traceId`; nothing reaches the card platform. A tokeniser error whose body echoes the PAN doesn't reach the response or the log; a tokeniser error with any other code, status or an unreadable body is 502 `DownstreamError` | Stubs, Fakes |
 | OPS-01 | Lock 4111111111111111 as `CORP-1001` | 200 with `status` `Locked`, `maskedPan` and `updatedAt`; no `cardToken` or `cardholderName` in the body | Stubs |
 | OPS-02 | Unlock 4242424242424242 as `CORP-1001` | 200 with `status` `Active` | Stubs |
-| OPS-03 | Lock 4242424242424242 (already locked) | 409 `CardAlreadyLocked`; the attempt is in the card platform's audit trail | Stubs |
-| OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs |
-| OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs |
+| OPS-03 | Lock 4242424242424242 (already locked) | 409 `CardAlreadyLocked` with this API's own title and no detail; the attempt is in the card platform's audit trail and the card is unchanged | Stubs, Fakes, Unit |
+| OPS-04 | Unlock 4111111111111111 (not locked) | 409 `CardNotLocked`; the attempt is in the audit trail | Stubs, Fakes, Unit |
+| OPS-05 | Lock or unlock 4000056655665556 (cancelled) as `CORP-2002` | 422 `CardCancelled`; the attempt is in the audit trail | Stubs, Fakes, Unit |
 | AUD-01 | Any lock or unlock, with spaces around the `X-Initiating-User` value | The audit entry has `initiatingUser` set to the trimmed value and `channel` set to the token's `azp` | Stubs |
 | AUD-02 | A request the API rejects (validation, decryption, the card number checks, the allow-list or the ownership check) | No lock/unlock call; one security-event log entry with the partner, the reason and the same trace ID as the error response; no PAN, JWE or rejected value in any log entry. A success, or a failure that came from a downstream service (other than the tokeniser's `InvalidPan`), isn't logged as a rejection | Fakes, Unit |
-| DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text | Stubs |
+| DS-01 | The card platform returns 503 to every call (`PUT /admin/faults` with `errorRate` 1) | 503 `DownstreamUnavailable`; the body doesn't include the card platform's error text; nothing is changed or recorded | Stubs |
 | DS-02 | A lock or unlock call gets a 503 | 503 `DownstreamUnavailable`; the call was sent exactly once | Fakes, Unit |
 | DS-03 | Tokenisation or card lookup returns 503 once, then succeeds | The request succeeds after one retry. A second 503 or a lost connection is 503 after that one retry. Not retried: lock and unlock, and any answer that isn't a 503 | Fakes, Unit |
-| DS-04 | A downstream call doesn't respond within its timeout (the body counts as part of the answer) | 504 `DownstreamTimeout`, after one retry for tokenisation and the card lookup. For lock and unlock the call is sent once and the error says that the outcome is unknown | Fakes, Unit |
-| DS-05 | A downstream service returns an unexpected status or an unreadable, incomplete or oversized body | 502 `DownstreamError`; not retried. An error code the API doesn't know is treated as no code | Fakes, Unit |
-| DS-06 | The card platform returns 400 to a lock or unlock | 500 `InternalError` | Fakes |
+| DS-04 | A downstream call doesn't respond within its timeout (the body counts as part of the answer) | 504 `DownstreamTimeout`, after one retry for tokenisation and the card lookup. For lock and unlock the call is sent once and the error says that the outcome is unknown. One test uses the real card platform stub, slowed with `latencyMs` beyond a short timeout | Stubs, Fakes, Unit |
+| DS-05 | A downstream service returns an unexpected status or an unreadable, incomplete or oversized body, or the card platform refuses a change with a status and code that don't belong together (a 409 `CardCancelled`, a 404 with no code) | 502 `DownstreamError`; not retried. An error code the API doesn't know is treated as no code | Fakes, Unit |
+| DS-06 | The card platform returns 400 `InvalidRequest` to a lock or unlock | 500 `InternalError` with no detail, logged as an Error with the status and code; not retried | Fakes, Unit |
 | DS-07 | The tokeniser returns an error whose body contains the PAN | The PAN appears in neither the response nor the logs | Fakes |
 | DS-08 | The budget for the request runs out (the tokenisation and the card lookup together take longer than it), or the partner disconnects | The budget running out is 504 `DownstreamTimeout` and the next call, the change included, is never sent. A partner who disconnects ends the calls and isn't logged as a timeout | Fakes, Unit |
 | DS-09 | A downstream call fails, or is refused with an error the API knows | One log entry for each attempt with the service, the call, the attempt, the outcome, the status and the recognised code, at the level in §5. An unrecognised code is logged as `Unrecognised`; no body text, no exception message and no address | Fakes, Unit |
@@ -356,10 +360,10 @@ The script grows with the delivery plan (§10): it's created in step 4, and each
 | 4000000000000002 | – | Not a seed card | Lock as `CORP-1001` | 404 `CardNotFound` | 5 |
 | 4000002500003155 | CORP-3003 | Active | Lock as `CORP-3003` | 403 `CorporateNotEnabled` | 5 |
 | 4111111111111112 | – | Fails the Luhn check | Lock as `CORP-1001` | 400 `InvalidPan`, the answer repeats neither the number nor the JWE, and no audit entry | 6 |
-| 4000056655665556 | CORP-2002 | Cancelled | Lock as `CORP-2002` | 422 `CardCancelled` | 7 |
-| 4012888888881881 | CORP-2002 | Active | Lock as `CORP-2002` while the card platform returns 503 to every call (`PUT /admin/faults`), then clear the faults | 503 `DownstreamUnavailable` | 7 |
+| 4000056655665556 | CORP-2002 | Cancelled | Lock as `CORP-2002` | 422 `CardCancelled`, and an audit entry | 7 |
+| 4012888888881881 | CORP-2002 | Active | Lock as `CORP-2002` while the card platform returns 503 to every call (`PUT /admin/faults`), then clear the faults | 503 `DownstreamUnavailable`, the answer doesn't repeat the card platform's text, and no audit entry | 7 |
 
-From step 5 it also checks that the card platform's audit trail doesn't grow for any refused request, and that the three `CardNotFound` responses are identical apart from `traceId` (ENT-06). From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
+From step 5 it also checks that the card platform's audit trail doesn't grow for any request this API refuses (the 409 row is before that check, and the 422 and 503 rows after it, so they take their own measure), and that the three `CardNotFound` responses are identical apart from `traceId` (ENT-06). From step 4a the script also checks that the OpenAPI document and Swagger UI answer. From step 4 it uses the identity provider's test options: a `partner-readonly` token gets 403, and tokens requested with `lifetime_seconds=-60` or `scope=api://other-api/.default` get 401.
 
 For trying single requests by hand, a `.http` file next to the API project holds the same calls; paste in a JWE from jwe-tool.
 
@@ -373,7 +377,7 @@ For trying single requests by hand, a `.http` file next to the API project holds
 2. Stops with exit code 2, naming the port, if 5090, 5070, 5080 or 5100 is already in use. It never stops a process it didn't start.
 3. Starts the identity provider, both stubs and the API, with their output in files in a temporary folder, and waits for each `/healthz`.
 4. Gets a token for `partner-app` and one for `partner-readonly` (valid for an hour) and prints them, with the URLs: Swagger UI, the OpenAPI document, the card platform's audit trail and card state, the identity provider's pages and the health checks.
-5. Prints the command that makes an encrypted PAN with jwe-tool, the six seed cards (public test numbers), and what to try in Swagger UI with what answer to expect. It makes no JWE itself (D20).
+5. Prints the command that makes an encrypted PAN with jwe-tool, the six seed cards (public test numbers), what to try in Swagger UI with what answer to expect, and the command that makes the card platform stub fail. It makes no JWE itself (D20).
 6. Waits for Ctrl+C, then stops everything it started, checks that the four ports are free, and scans the API's log for the seed PANs and for text shaped like a token or a JWE. It reports the lines, never the text.
 
 Exit code: 0 after a normal stop; 1 if a service stopped by itself or the API log had something in it that must never be logged; 2 if it could not start. Swagger UI keeps the pasted token across a page reload.
@@ -426,7 +430,7 @@ Each step lands as one to three commits with the tests for its acceptance criter
 - [x] 5. Entitlement: allow-list and ownership check (ENT, AUD-02)
 - [x] 5a. Separate unit and integration test projects, more unit tests, quiet test output, and `scripts/demo.cs` to try the API by hand (§7.4). Added before step 6 so the PAN rules and the error mapping of steps 6 and 7 are written as unit tests
 - [x] 6. JWE hardening (JWE-02 to JWE-04)
-- [ ] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
+- [x] 7. Downstream error mapping, timeouts, retries for idempotent calls (OPS-03 to OPS-05, DS)
 - [ ] 8. PAN safety: `Pan` type and log-scan test (PAN)
 - [ ] 9. README (how to run and how to try it in Swagger UI, a sample call in curl and PowerShell, assumptions, shortcuts, time spent, AI use) and a `.http` file for manual calls
 

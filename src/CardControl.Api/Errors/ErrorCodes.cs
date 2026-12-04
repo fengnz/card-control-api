@@ -9,6 +9,9 @@ public static class ErrorCodes
     public const string Forbidden = "Forbidden";
     public const string CorporateNotEnabled = "CorporateNotEnabled";
     public const string CardNotFound = "CardNotFound";
+    public const string CardAlreadyLocked = "CardAlreadyLocked";
+    public const string CardNotLocked = "CardNotLocked";
+    public const string CardCancelled = "CardCancelled";
     public const string InvalidRequest = "InvalidRequest";
     public const string InvalidEncryptedPan = "InvalidEncryptedPan";
     public const string InvalidPan = "InvalidPan";

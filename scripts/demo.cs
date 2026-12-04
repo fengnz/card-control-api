@@ -219,7 +219,9 @@ void PrintGuide((string Token, DateTime Expires) partner, (string Token, DateTim
     Console.WriteLine("     - the same card with corporateId CORP-2002             -> 404 CardNotFound (it isn't that corporate's card)");
     Console.WriteLine("     - card 4012888888881881 with CORP-2002                 -> 200 (the partner may act for CORP-2002 too)");
     Console.WriteLine("     - card 4000002500003155 with CORP-3003                 -> 403 CorporateNotEnabled (nobody is enabled for it)");
+    Console.WriteLine("     - lock card 4242424242424242 (it starts Locked)        -> 409 CardAlreadyLocked, and the card platform's audit trail has the attempt");
     Console.WriteLine("     - POST /v1/cards/unlock for card 4242424242424242      -> 200, status Active (it starts Locked)");
+    Console.WriteLine("     - lock card 4000056655665556 with CORP-2002            -> 422 CardCancelled (the card is cancelled)");
     Console.WriteLine("     - the token below, which has no role                   -> 403 Forbidden");
     Console.WriteLine();
     Console.WriteLine("     " + readOnly.Token);
@@ -245,6 +247,9 @@ void PrintGuide((string Token, DateTime Expires) partner, (string Token, DateTim
     Console.WriteLine($"     curl -s -X POST {IdentityProvider}/oauth2/token -d grant_type=client_credentials -d client_id=partner-app -d client_secret=dev-only-partner-app-secret -d scope={Audience}/.default");
     Console.WriteLine("  Back to the seed data and an empty audit trail (a browser can't send a POST):");
     Console.WriteLine("     curl -X POST http://localhost:5080/admin/reset && curl -X POST http://localhost:5070/admin/reset");
+    Console.WriteLine("  Make the card platform fail every call (the API answers 503 DownstreamUnavailable), then stop it. latencyMs makes it slow instead; past 5 seconds the API answers 504:");
+    Console.WriteLine("     curl -X PUT http://localhost:5080/admin/faults -H 'Content-Type: application/json' -d '{\"latencyMs\":0,\"errorRate\":1}'");
+    Console.WriteLine("     curl -X PUT http://localhost:5080/admin/faults -H 'Content-Type: application/json' -d '{\"latencyMs\":0,\"errorRate\":0}'");
     Console.WriteLine("  Run the automated end-to-end checks against these services (they reset the data first):");
     Console.WriteLine("     dotnet run scripts/smoke.cs");
     Console.WriteLine();

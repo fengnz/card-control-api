@@ -305,6 +305,105 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         Assert.Equal(call switch { "tokenise" => 1, "card read" => 2, _ => 3 }, sent.Count);
     }
 
+    // ---- OPS-03 to OPS-05, DS-06: what the card platform says about a change ----
+
+    public static TheoryData<string, int, string, string> RefusalsThePlatformMakes => new()
+    {
+        { CardRequest.LockRoute, 409, "CardAlreadyLocked", "The card is already locked" },
+        { CardRequest.UnlockRoute, 409, "CardNotLocked", "The card isn't locked" },
+        { CardRequest.LockRoute, 422, "CardCancelled", "The card is cancelled" },
+        { CardRequest.UnlockRoute, 422, "CardCancelled", "The card is cancelled" },
+        { CardRequest.LockRoute, 404, "CardNotFound", "Card not found" },
+        { CardRequest.UnlockRoute, 404, "CardNotFound", "Card not found" },
+    };
+
+    [Theory]
+    [Trait("AC", "OPS-03")]
+    [Trait("AC", "OPS-04")]
+    [Trait("AC", "OPS-05")]
+    [Trait("AC", "AUD-02")]
+    [MemberData(nameof(RefusalsThePlatformMakes))]
+    public async Task A_refusal_of_the_change_is_passed_on_with_the_same_status_and_code_and_without_the_platforms_text(
+        string route, int status, string code, string title)
+    {
+        var factory = _factory;
+        factory.Downstream.Respond = For(IsChange, _ => FakeDownstream.Problem((HttpStatusCode)status, code, $"Their own text about {Pan}."));
+
+        var body = await SendAsync(factory, (HttpStatusCode)status, code, route);
+
+        Assert.Equal(title, System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("title").GetString());
+        Assert.DoesNotContain("Their own text", body);
+        Assert.DoesNotContain(Pan, body);
+        Assert.Equal(1, Count(factory, IsChange));
+        // The card platform records the attempt, so it is not one of the refusals this API logs as a security event.
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Category == SecurityCategory);
+        var entry = Assert.Single(factory.Logs.Entries, e => e.Category == CallerCategory);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains($"status {status}", entry.Message);
+        Assert.Contains($"code {code}", entry.Message);
+        Assert.DoesNotContain("Their own text", entry.Message);
+    }
+
+    [Theory]
+    [Trait("AC", "DS-06")]
+    [InlineData(CardRequest.LockRoute)]
+    [InlineData(CardRequest.UnlockRoute)]
+    public async Task Returns_500_and_logs_an_error_when_the_card_platform_says_the_change_was_a_bad_request(string route)
+    {
+        var factory = _factory;
+        factory.Downstream.Respond = For(IsChange, _ =>
+            FakeDownstream.Problem(HttpStatusCode.BadRequest, "InvalidRequest", $"'initiatingUser' is required, said about {Pan}."));
+
+        var body = await SendAsync(factory, HttpStatusCode.InternalServerError, "InternalError", route);
+
+        Assert.DoesNotContain("initiatingUser", body);
+        Assert.DoesNotContain(Pan, body);
+        Assert.Equal(1, Count(factory, IsChange));
+        // It is this API's fault, so it is logged as an error with the status and code, and nothing else of the body.
+        var entry = Assert.Single(factory.Logs.Entries, e => e.Category == CallerCategory);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Contains("status 400", entry.Message);
+        Assert.Contains("code InvalidRequest", entry.Message);
+        Assert.DoesNotContain("initiatingUser", entry.Message);
+        Assert.DoesNotContain(Pan, entry.Message);
+    }
+
+    public static TheoryData<string, int, string?> RefusalsTheApiDoesNotKnow => new()
+    {
+        { CardRequest.LockRoute, 409, "CardCancelled" },
+        { CardRequest.LockRoute, 409, "SomethingNew" },
+        { CardRequest.LockRoute, 409, null },
+        { CardRequest.UnlockRoute, 422, "CardNotLocked" },
+        { CardRequest.LockRoute, 422, null },
+        { CardRequest.LockRoute, 404, "SomethingNew" },
+        { CardRequest.LockRoute, 404, null },
+        { CardRequest.LockRoute, 400, "SomethingNew" },
+        { CardRequest.LockRoute, 400, null },
+        { CardRequest.LockRoute, 403, "CardCancelled" },
+        { CardRequest.UnlockRoute, 429, null },
+    };
+
+    [Theory]
+    [Trait("AC", "DS-05")]
+    [Trait("AC", "DS-06")]
+    [MemberData(nameof(RefusalsTheApiDoesNotKnow))]
+    public async Task Returns_502_when_the_card_platform_refuses_the_change_with_a_status_and_code_that_dont_belong_together(
+        string route, int status, string? code)
+    {
+        var factory = _factory;
+        factory.Downstream.Respond = For(IsChange, _ => code is null
+            ? new HttpResponseMessage((HttpStatusCode)status)
+            : FakeDownstream.Problem((HttpStatusCode)status, code, "Their own text."));
+
+        var body = await SendAsync(factory, HttpStatusCode.BadGateway, "DownstreamError", route);
+
+        Assert.DoesNotContain("Their own text", body);
+        Assert.Equal(1, Count(factory, IsChange));
+        var entry = Assert.Single(factory.Logs.Entries, e => e.Category == CallerCategory);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains($"status {status}", entry.Message);
+    }
+
     // ---- DS-07: what a downstream error says never reaches the partner or a log ----
 
     public static TheoryData<string, string, string, string> ErrorsThatEchoTheNumber => new()

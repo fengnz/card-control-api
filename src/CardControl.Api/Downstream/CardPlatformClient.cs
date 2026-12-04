@@ -43,8 +43,24 @@ public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller,
     }
 
     /// <summary>
+    /// What the card platform's answer to a lock or unlock means (design §5), or <c>null</c> for an answer this API
+    /// doesn't know, which is a 502. A status counts only together with the code the platform gives for it: a 409
+    /// with another code, or a 404 with none, isn't passed on. <paramref name="code"/> is <c>null</c> when the body
+    /// had no code this client knows.
+    /// </summary>
+    public static ApiException? RecogniseChange(HttpStatusCode status, string? code) => (status, code) switch
+    {
+        (HttpStatusCode.NotFound, CardNotFoundCode) => CardErrors.NotFoundWhenChanging(),
+        (HttpStatusCode.Conflict, CardAlreadyLockedCode) => CardErrors.AlreadyLocked(),
+        (HttpStatusCode.Conflict, CardNotLockedCode) => CardErrors.NotLocked(),
+        (HttpStatusCode.UnprocessableEntity, CardCancelledCode) => CardErrors.Cancelled(),
+        (HttpStatusCode.BadRequest, InvalidRequestCode) => CardErrors.Internal(),
+        _ => null,
+    };
+
+    /// <summary>
     /// Locks or unlocks the card. Never retried: the API can't tell whether a timed-out attempt was applied, and every
-    /// attempt adds an audit entry (design D8).
+    /// attempt adds an audit entry (design D8). The platform's 409 and 422 are passed on with the same status and code.
     /// </summary>
     public async Task<CardPlatformCard> ChangeAsync(
         CardAction action, string cardToken, string initiatingUser, string channel, DownstreamBudget budget)
@@ -57,7 +73,7 @@ public sealed class CardPlatformClient(HttpClient http, DownstreamCaller caller,
             Idempotent: false,
             Send: cancellationToken => SendAsync(HttpMethod.Post, path, JsonContent.Create(new ChangeRequest(initiatingUser, channel)), cancellationToken),
             RecognisedCodes: RecognisedCodes,
-            Recognise: (_, _) => null,
+            Recognise: RecogniseChange,
             OutcomeUnknownOnTimeout: true);
 
         return await caller.SendAsync<CardPlatformCard>(

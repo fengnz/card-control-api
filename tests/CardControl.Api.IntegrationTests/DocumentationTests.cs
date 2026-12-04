@@ -47,7 +47,7 @@ public class DocumentationTests : IClassFixture<ApiFactory>
             Assert.Equal(["corporateId", "encryptedPan"], schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).Order());
 
             var responses = post.GetProperty("responses");
-            foreach (var status in new[] { "200", "400", "401", "403", "404", "500" })
+            foreach (var status in new[] { "200", "400", "401", "403", "404", "409", "422", "500", "502", "503", "504" })
                 Assert.True(responses.TryGetProperty(status, out _), $"{route} doesn't document {status}");
             Assert.True(responses.GetProperty("400").GetProperty("content").TryGetProperty("application/problem+json", out _));
 

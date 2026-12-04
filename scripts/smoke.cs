@@ -15,6 +15,7 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -34,6 +35,8 @@ const string NoCorporatePan = "4000000000003220"; // a card with no corporate
 const string UnknownPan = "4000000000000002"; // a valid number the card platform doesn't know
 const string NotEnabledPan = "4000002500003155"; // a CORP-3003 card: CORP-3003 is enabled for nobody
 const string FailsLuhnPan = "4111111111111112"; // twelve to nineteen digits, but the tokenisation API refuses it
+const string CancelledPan = "4000056655665556"; // CORP-2002, Cancelled, ctok_9e4b2d7a1c8f5e04
+const string CancelledCard = "ctok_9e4b2d7a1c8f5e04";
 
 var api = (Environment.GetEnvironmentVariable("SMOKE_API_URL") ?? "http://localhost:5100").TrimEnd('/');
 var starter = Path.Combine(RepoRoot(), "starter");
@@ -93,6 +96,7 @@ try
     var unknownJwe = await EncryptAsync(UnknownPan);
     var notEnabledJwe = await EncryptAsync(NotEnabledPan);
     var failsLuhnJwe = await EncryptAsync(FailsLuhnPan);
+    var cancelledJwe = await EncryptAsync(CancelledPan);
 
     // ---- The checks, in the order of design section 7.3 ----
     Console.WriteLine();
@@ -115,6 +119,11 @@ try
 
         return await AuditEntryAsync(ActiveCard, "Lock", "smoke.tester@acme.example");
     });
+
+    // The card platform decides these and records the attempt, so the audit trail grows here, before the baseline.
+    await CheckAsync($"Lock {LockedPan} (already locked) as CORP-1001: 409 CardAlreadyLocked, the attempt is in the audit trail", async () =>
+        ExpectProblem(await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-1001", lockedJwe), HttpStatusCode.Conflict, "CardAlreadyLocked")
+        ?? await AuditEntryAsync(LockedCard, "Lock", "smoke.tester@acme.example", "CardAlreadyLocked"));
 
     await CheckAsync($"Unlock {LockedPan} as CORP-1001: 200 Active, audit entry", async () =>
     {
@@ -160,6 +169,28 @@ try
                 ? "the answer repeats the number or the JWE"
                 : null)
             ?? await AuditTotalIsAsync(auditBaseline);
+    });
+
+    // From here the card platform records attempts again, so each of these takes its own measure of the audit trail.
+    await CheckAsync($"Lock {CancelledPan} (cancelled) as CORP-2002: 422 CardCancelled, the attempt is in the audit trail", async () =>
+        ExpectProblem(await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-2002", cancelledJwe), HttpStatusCode.UnprocessableEntity, "CardCancelled")
+        ?? await AuditEntryAsync(CancelledCard, "Lock", "smoke.tester@acme.example", "CardCancelled"));
+
+    await CheckAsync($"Lock {OtherCorporatePan} as CORP-2002 while the card platform fails every call: 503 DownstreamUnavailable, nothing reached the audit trail", async () =>
+    {
+        var before = await AuditTotalAsync();
+        await SetCardPlatformFaultsAsync(errorRate: 1);
+        try
+        {
+            var response = await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-2002", otherCorporateJwe);
+            return ExpectProblem(response, HttpStatusCode.ServiceUnavailable, "DownstreamUnavailable")
+                ?? (response.Body.Contains("Injected") ? "the answer repeats the card platform's text" : null)
+                ?? await AuditTotalIsAsync(before);
+        }
+        finally
+        {
+            await SetCardPlatformFaultsAsync(errorRate: 0);
+        }
     });
 
     await CheckAsync("partner-readonly token (no role): 403 Forbidden, the card platform was not called", async () =>
@@ -329,23 +360,31 @@ async Task<string?> AuditTotalIsAsync(int expected)
     return total == expected ? null : $"the card platform has {total} audit entries, expected {expected}: the request reached it";
 }
 
+// Failures the card platform stub injects into every /cards call. /admin/reset clears them, and so does the start of a run.
+async Task SetCardPlatformFaultsAsync(double errorRate)
+{
+    using var response = await http.PutAsJsonAsync($"{CardPlatform}/admin/faults", new { latencyMs = 0, errorRate });
+    if (!response.IsSuccessStatusCode)
+        throw new InvalidOperationException($"PUT /admin/faults answered {(int)response.StatusCode}");
+}
+
 async Task<JsonElement[]> AuditAsync(string cardToken)
 {
     var json = await http.GetStringAsync($"{CardPlatform}/cards/{cardToken}/audit");
     return JsonDocument.Parse(json).RootElement.EnumerateArray().ToArray();
 }
 
-// The newest audit entry is this action, succeeded, and carries the trimmed initiating user and the partner as channel.
-async Task<string?> AuditEntryAsync(string cardToken, string action, string initiatingUser)
+// The newest audit entry is this action with this outcome, and carries the trimmed initiating user and the partner as channel.
+async Task<string?> AuditEntryAsync(string cardToken, string action, string initiatingUser, string outcome = "Success")
 {
     var entry = (await AuditAsync(cardToken)).LastOrDefault();
     if (entry.ValueKind != JsonValueKind.Object)
         return "the card platform has no audit entry for the card";
 
     string Get(string name) => entry.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
-    return Get("action") == action && Get("outcome") == "Success" && Get("initiatingUser") == initiatingUser && Get("channel") == "partner-app"
+    return Get("action") == action && Get("outcome") == outcome && Get("initiatingUser") == initiatingUser && Get("channel") == "partner-app"
         ? null
-        : $"audit entry is {entry.GetRawText()}, expected {action} / Success / {initiatingUser} / partner-app";
+        : $"audit entry is {entry.GetRawText()}, expected {action} / {outcome} / {initiatingUser} / partner-app";
 }
 
 async Task<string?> AuditCountIsAsync(string cardToken, int expected)

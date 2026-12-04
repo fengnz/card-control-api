@@ -61,8 +61,8 @@ public static class CardOperationDocs
         });
 
     /// <summary>
-    /// The responses of lock and unlock: the summary, and the errors implemented so far in the shape of
-    /// <see cref="ProblemDocument"/>. A step that adds a status code adds it here (design §2).
+    /// The responses of lock and unlock: the summary, and every error in the shape of <see cref="ProblemDocument"/>.
+    /// A change to the status codes in design §2 is made here too.
     /// </summary>
     public static RouteHandlerBuilder DescribeCardResponses(this RouteHandlerBuilder builder) =>
         builder
@@ -71,8 +71,12 @@ public static class CardOperationDocs
             .ProducesApiProblem(StatusCodes.Status401Unauthorized)
             .ProducesApiProblem(StatusCodes.Status403Forbidden)
             .ProducesApiProblem(StatusCodes.Status404NotFound)
+            .ProducesApiProblem(StatusCodes.Status409Conflict)
+            .ProducesApiProblem(StatusCodes.Status422UnprocessableEntity)
             .ProducesApiProblem(StatusCodes.Status500InternalServerError)
-            .ProducesApiProblem(StatusCodes.Status502BadGateway);
+            .ProducesApiProblem(StatusCodes.Status502BadGateway)
+            .ProducesApiProblem(StatusCodes.Status503ServiceUnavailable)
+            .ProducesApiProblem(StatusCodes.Status504GatewayTimeout);
 
     private static RouteHandlerBuilder ProducesApiProblem(this RouteHandlerBuilder builder, int statusCode) =>
         builder.Produces<ProblemDocument>(statusCode, "application/problem+json");
