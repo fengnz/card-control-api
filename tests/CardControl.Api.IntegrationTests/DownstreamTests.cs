@@ -193,6 +193,22 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains("connection refused") || e.Exception is not null && e.Category == CallerCategory);
     }
 
+    [Fact]
+    [Trait("AC", "DS-09")]
+    [Trait("AC", "PAN-01")]
+    public async Task A_failed_call_is_logged_by_the_downstream_caller_alone_and_not_by_the_http_client_factory()
+    {
+        var factory = _factory;
+        factory.Downstream.Respond = For(IsRead, _ => throw new HttpRequestException($"connection refused, sent {Pan}"));
+
+        await SendAsync(factory, HttpStatusCode.ServiceUnavailable, "DownstreamUnavailable");
+
+        // The factory's own logging would write the address and the whole exception, message and stack, at Information.
+        Assert.DoesNotContain(factory.EveryLog.Entries, e => e.Category.StartsWith("System.Net.Http.HttpClient"));
+        Assert.DoesNotContain(factory.EveryLog.Entries, e => e.Exception is not null);
+        Assert.Contains(factory.Logs.Entries, e => e.Category == CallerCategory && e.Message.Contains("ConnectionFailed"));
+    }
+
     [Theory]
     [Trait("AC", "DS-03")]
     [InlineData("tokenise", 500)]
@@ -492,7 +508,9 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         };
         using var client = factory.CreatePartnerClient();
         using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-        using var message = factory.RequestFor(Pan).ToMessage();
+        var request = factory.RequestFor(Pan);
+        factory.WatchFor(request);
+        using var message = request.ToMessage();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SendAsync(message, cancel.Token));
 
@@ -503,6 +521,7 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         Assert.DoesNotContain(factory.Logs.Entries, e => e.Level >= LogLevel.Error);
         Assert.Equal(0, Count(factory, IsChange));
         Assert.Equal(1, Count(factory, IsRead));
+        factory.AssertNothingLeaked(); // there is no response to read, but what was logged is still checked
     }
 
     // ---- DS-09: what is logged ----

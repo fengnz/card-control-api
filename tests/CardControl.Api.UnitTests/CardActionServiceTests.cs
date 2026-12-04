@@ -307,7 +307,74 @@ public class CardActionServiceTests
         Assert.Contains(CardToken, entry.Message);
         Assert.Contains(Partner, entry.Message);
         Assert.Contains(User, entry.Message);
-        Assert.DoesNotContain(Digits, entry.Message);
-        Assert.DoesNotContain(Jwe, entry.Message);
+        LeakScan.AssertNone(_logs.Entries, Secrets);
+    }
+
+    private static readonly Secret[] Secrets = [Secret.Pan(Digits), Secret.Pan("4111 1111 1111 1111"), Secret.Jwe(Jwe)];
+
+    /// <summary>
+    /// PAN-01 at this layer: whichever step ends the request, nothing the service logs and nothing it throws, taken
+    /// whole (message, structured values, exception), shows the number or the JWE.
+    /// </summary>
+    [Theory]
+    [Trait("AC", "PAN-01")]
+    [InlineData("lock succeeds", true)]
+    [InlineData("unlock succeeds", true)]
+    [InlineData("the corporate is not enabled", false)]
+    [InlineData("the JWE can't be decrypted", false)]
+    [InlineData("the value is not a card number", false)]
+    [InlineData("the tokeniser refuses the number", false)]
+    [InlineData("the tokeniser is unavailable", false)]
+    [InlineData("the card is not found", false)]
+    [InlineData("the card belongs to another corporate", false)]
+    [InlineData("the card platform says it is already locked", false)]
+    [InlineData("the card platform says it is cancelled", false)]
+    [InlineData("the card platform fails", false)]
+    [InlineData("something unexpected is thrown", false)]
+    public async Task ExecuteAsync_EveryOutcome_ShowsNeitherThePanNorTheJwe(string outcome, bool succeeds)
+    {
+        switch (outcome)
+        {
+            case "the corporate is not enabled":
+                _entitlement.When(e => e.EnsureEnabled(Partner, Corporate)).Throw(Rejection(ErrorCodes.CorporateNotEnabled));
+                break;
+            case "the JWE can't be decrypted":
+                _decryptor.Decrypt(Jwe).Throws(Rejection(ErrorCodes.InvalidEncryptedPan));
+                break;
+            case "the value is not a card number":
+                _decryptor.Decrypt(Jwe).Returns(new Pan("4111 1111 1111 1111"));
+                break;
+            case "the tokeniser refuses the number":
+                _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>()).ThrowsAsync(CardErrors.InvalidPan());
+                break;
+            case "the tokeniser is unavailable":
+                _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>()).ThrowsAsync(DownstreamFailures.Unavailable());
+                break;
+            case "the card is not found":
+                _cardPlatform.GetAsync(CardToken, Arg.Any<DownstreamBudget>()).ThrowsAsync(CardErrors.NotFound());
+                break;
+            case "the card belongs to another corporate":
+                _entitlement.When(e => e.EnsureOwns(Corporate, Corporate)).Throw(CardErrors.NotFound());
+                break;
+            case "the card platform says it is already locked":
+                _cardPlatform.ChangeAsync(default, default!, default!, default!, default!).ThrowsAsyncForAnyArgs(CardErrors.AlreadyLocked());
+                break;
+            case "the card platform says it is cancelled":
+                _cardPlatform.ChangeAsync(default, default!, default!, default!, default!).ThrowsAsyncForAnyArgs(CardErrors.Cancelled());
+                break;
+            case "the card platform fails":
+                _cardPlatform.ChangeAsync(default, default!, default!, default!, default!).ThrowsAsyncForAnyArgs(DownstreamFailures.Unexpected());
+                break;
+            case "something unexpected is thrown":
+                _cardPlatform.ChangeAsync(default, default!, default!, default!, default!)
+                    .ThrowsAsyncForAnyArgs(new InvalidOperationException("something broke inside"));
+                break;
+        }
+
+        var failure = await Record.ExceptionAsync(() => ExecuteAsync(outcome == "unlock succeeds" ? CardAction.Unlock : CardAction.Lock));
+
+        // Not vacuous: the outcome is the one that was set up.
+        Assert.Equal(succeeds, failure is null);
+        LeakScan.AssertNone(_logs.Entries, Secrets, ("the error that was thrown", failure?.ToString() ?? ""));
     }
 }

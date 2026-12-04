@@ -100,7 +100,7 @@ public class SecurityEventsTests
         _events.Rejected(Context(), "partner-app", Refusal(ErrorCodes.InvalidEncryptedPan), new CardActionInput("jane", "CORP-1001", jwe));
 
         var entry = Single();
-        Assert.DoesNotContain(jwe, entry.Message);
-        Assert.DoesNotContain("secret", entry.Message);
+        LeakScan.AssertNone([entry], [Secret.Jwe(jwe)]);
+        Assert.DoesNotContain("secret", entry.Everything);
     }
 }

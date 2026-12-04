@@ -8,7 +8,8 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 
 ## Rules
 - Never log, echo or return a PAN or the PAN JWE, including in exceptions and error bodies.
-- Hold the card number only as a `Pan` (its `ToString()` is masked). `Pan.Reveal()` has one caller, the tokenisation client's request body. Don't add a property or conversion that returns the digits, and don't turn a `Pan` into a `string` to log or format it.
+- Hold the card number only as a `Pan` (its `ToString()` is masked). `Pan.Reveal()` has one caller in `src/`, the tokenisation client's request body. Don't add a property or conversion that returns the digits, and don't turn a `Pan` into a `string` to log or format it.
+- Send a request that carries a PAN through `ApiFactory.SendAsync` in tests: it scans everything the API logged (any level, message, structured values and exception) and the response for the PAN and its JWE (PAN-01). If a test must use its own client, call `WatchFor` before and `AssertNothingLeaked` after.
 - Don't modify starter/. If unavoidable, record why in the README.
 - Validate JWTs fully: signature, issuer, audience (api://card-control), lifetime, role CardControl.Write.
 - Entitlement (CORP-1001, CORP-2002) is enforced in this API. A null corporateId is denied.

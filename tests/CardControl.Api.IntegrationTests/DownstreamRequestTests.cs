@@ -123,7 +123,7 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
         Assert.Contains("partner-app", entry.Message);
         Assert.Contains("CORP-1001", entry.Message);
         Assert.Contains(FakeDownstream.CardToken, entry.Message);
-        // Nothing the API logs, for this request or any other, contains the PAN or its JWE (the full scan is step 8).
+        // Nothing the API logs, for this request or any other, contains the PAN or its JWE (ApiFactory.SendAsync scans it as well, at every level).
         Assert.DoesNotContain(_factory.Logs.Entries, e => e.Message.Contains(TestPans.CorporateOneActive) || e.Message.Contains(encryptedPan));
     }
 

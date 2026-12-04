@@ -583,13 +583,12 @@ public class DownstreamCallerTests
         {
             var error = await FailureOfAsync(Call(new Script(echo)));
 
-            Assert.DoesNotContain(Pan, error.Message);
-            Assert.DoesNotContain(Pan, error.Detail ?? "");
+            LeakScan.AssertNone([], [Secret.Pan(Pan)], ("the error that was thrown", error.ToString()));
             Assert.Null(error.InnerException);
         }
 
         Assert.NotEmpty(CallerLog);
-        Assert.All(CallerLog, entry => Assert.DoesNotContain(Pan, entry.Message));
+        LeakScan.AssertNone(CallerLog, [Secret.Pan(Pan)]);
         Assert.All(CallerLog, entry => Assert.Null(entry.Exception));
     }
 
@@ -602,11 +601,9 @@ public class DownstreamCallerTests
 
     private static void AssertNothingFromTheBody(LogEntry entry, ApiException error)
     {
-        Assert.DoesNotContain(Pan, entry.Message);
+        LeakScan.AssertNone([entry], [Secret.Pan(Pan)], ("the error that was thrown", error.ToString()));
         Assert.DoesNotContain("Echo", entry.Message);
         Assert.DoesNotContain("could not connect", entry.Message);
-        Assert.DoesNotContain(Pan, error.Message);
-        Assert.DoesNotContain(Pan, error.Detail ?? "");
         Assert.Null(entry.Exception);
     }
 
