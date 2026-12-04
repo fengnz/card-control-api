@@ -315,7 +315,7 @@ Each criterion is one testable statement, and every criterion has at least one a
 - JWEs are built with a test key pair, the same way jwe-tool builds them. Using jose-jwt in tests gives an independent implementation (D2). The key pair is generated for each test run. Its private half is written to a temporary folder outside the repository and deleted afterwards, and the API's `Jwe:Keys:0` settings are overridden to point at it (D14). The dev key in `starter/.dev-keys/` is never used, and everything else in the committed Development settings is used as is.
 - The partner is `partner-app`, enabled for `CORP-1001` and `CORP-2002`. The seed cards are in §7.3.
 - "No downstream call" is asserted from the fake handler's recorded requests, or from the card platform's audit trail when using the real stubs.
-- The test host also captures what the API logs (Information and above), so tests can check that a failure is logged and that a PAN is not.
+- The test host also captures what the API logs (Information and above), so tests can check that a failure is logged and that a PAN is not. The console of a test host stays empty, because many tests expect an error or a warning (bad settings that stop the app, a 500, every rejected request) and printed they look like a broken run. `TEST_LOG_LEVEL=Warning dotnet test` brings the output back for debugging.
 - The starter card platform trims `initiatingUser` itself, so a Stubs test can't show that this API trims it. AUD-01 is also checked in the Fakes layer, on the request the API sends.
 - Timeouts are tested with short configured timeouts and a fake that never responds.
 - `dotnet test` must pass on a fresh clone: no running services, no `.dev-keys/`, no network access and no sleeps.
