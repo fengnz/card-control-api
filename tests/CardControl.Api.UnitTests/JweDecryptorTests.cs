@@ -43,7 +43,7 @@ public sealed class JweDecryptorTests : IDisposable
     {
         var jwe = TestJwe.Encrypt(pan, _keys.PublicKey);
 
-        Assert.Equal(pan, _decryptor.Decrypt(jwe));
+        Assert.Equal(new Pan(pan), _decryptor.Decrypt(jwe));
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class JweDecryptorTests : IDisposable
         // only come from what a test changed.
         var jwe = TestJwe.EncryptWithHeader(TestJwe.GoodHeader(), Encoding.ASCII.GetBytes(BadJwe.Pan), _keys.PublicKey);
 
-        Assert.Equal(BadJwe.Pan, _decryptor.Decrypt(jwe));
+        Assert.Equal(new Pan(BadJwe.Pan), _decryptor.Decrypt(jwe));
     }
 
     // ---- JWE-02: every way a JWE can be wrong (the kinds are listed in BadJwe) ----
@@ -124,7 +124,7 @@ public sealed class JweDecryptorTests : IDisposable
         var decrypted = _decryptor.Decrypt(jwe);
 
         // Authenticated bytes that aren't a card number are the partner's mistake, not a bad JWE (design D22).
-        Assert.False(PanFormat.IsValid(decrypted));
+        Assert.False(decrypted.IsValid());
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public sealed class JweDecryptorTests : IDisposable
     {
         var jwe = TestJwe.EncryptWithHeader(TestJwe.GoodHeader(), [], _keys.PublicKey);
 
-        Assert.Equal("", _decryptor.Decrypt(jwe));
+        Assert.Equal(new Pan(""), _decryptor.Decrypt(jwe));
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public sealed class JweDecryptorTests : IDisposable
         // Nothing is cleaned up on the way: PanFormat refuses the spaces, so the partner is told.
         var jwe = TestJwe.Encrypt("4111 1111 1111 1111", _keys.PublicKey);
 
-        Assert.Equal("4111 1111 1111 1111", _decryptor.Decrypt(jwe));
+        Assert.Equal(new Pan("4111 1111 1111 1111"), _decryptor.Decrypt(jwe));
     }
 
     // ---- With a substitute for the key store: the decryptor's own steps, without an RSA key (design D24) ----
@@ -197,7 +197,7 @@ public sealed class JweDecryptorTests : IDisposable
 
         var pan = new JweDecryptor(StoreWith(key)).Decrypt(string.Join('.', parts));
 
-        Assert.Equal("4111111111111111", pan);
+        Assert.Equal(new Pan("4111111111111111"), pan);
         var encryptedKey = Base64Url.DecodeFromChars(parts[1]);
         key.Received(1).UnwrapContentKey(Arg.Is<byte[]>(received => received.SequenceEqual(encryptedKey)));
     }

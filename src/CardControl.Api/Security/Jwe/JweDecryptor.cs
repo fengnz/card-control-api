@@ -3,6 +3,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CardControl.Api.Cards;
 using CardControl.Api.Errors;
 
 namespace CardControl.Api.Security.Jwe;
@@ -26,7 +27,7 @@ public sealed class JweDecryptor(IJweKeyStore keys) : IJweDecryptor
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
     /// <inheritdoc />
-    public string Decrypt(string compactJwe)
+    public Pan Decrypt(string compactJwe)
     {
         try
         {
@@ -41,7 +42,7 @@ public sealed class JweDecryptor(IJweKeyStore keys) : IJweDecryptor
         }
     }
 
-    private string DecryptCore(string compactJwe)
+    private Pan DecryptCore(string compactJwe)
     {
         var parts = compactJwe.Split('.');
         if (parts.Length != 5)
@@ -77,7 +78,7 @@ public sealed class JweDecryptor(IJweKeyStore keys) : IJweDecryptor
             // Not strict on purpose. The tag has authenticated these bytes, so refusing bad UTF-8 would not protect the
             // key; it would only blame the JWE when the partner encoded the number wrongly (UTF-16, say). Bad bytes
             // become U+FFFD, which is never a digit, so the format check refuses the value as InvalidPan (D22).
-            return Encoding.UTF8.GetString(plaintext);
+            return new Pan(Encoding.UTF8.GetString(plaintext));
         }
         finally
         {

@@ -1,12 +1,21 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Text;
 using System.Text.Json;
 using CardControl.Api.Errors;
 
 namespace CardControl.Api.Cards;
 
 /// <summary>What the partner sent, checked against the rules in design §2.</summary>
-public sealed record CardActionInput(string InitiatingUser, string CorporateId, string EncryptedPan);
+public sealed record CardActionInput(string InitiatingUser, string CorporateId, string EncryptedPan)
+{
+    /// <summary>Leaves the JWE out of what <see cref="object.ToString"/> prints, so logging the input can't show it.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"{nameof(InitiatingUser)} = {InitiatingUser}, {nameof(CorporateId)} = {CorporateId}");
+        return true;
+    }
+}
 
 /// <summary>
 /// The JSON body of a lock or unlock request. Unknown fields are ignored. The attributes only feed the OpenAPI

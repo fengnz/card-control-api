@@ -8,6 +8,7 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 
 ## Rules
 - Never log, echo or return a PAN or the PAN JWE, including in exceptions and error bodies.
+- Hold the card number only as a `Pan` (its `ToString()` is masked). `Pan.Reveal()` has one caller, the tokenisation client's request body. Don't add a property or conversion that returns the digits, and don't turn a `Pan` into a `string` to log or format it.
 - Don't modify starter/. If unavoidable, record why in the README.
 - Validate JWTs fully: signature, issuer, audience (api://card-control), lifetime, role CardControl.Write.
 - Entitlement (CORP-1001, CORP-2002) is enforced in this API. A null corporateId is denied.
@@ -16,7 +17,7 @@ Design (source of truth): docs/design.md. It defines the API contract, error cod
 ## Design principles (SOLID, design D24)
 - Constructor injection only. No service locator, no static state, and no `new` of a collaborator.
 - **Every injected class has an interface** (`I` plus the class name, in its own file), and consumers take the interface (dependency inversion). Implementations are `sealed`. Register them in the feature's `*Setup` class, as `AddSingleton<IFoo, Foo>()`, or `AddHttpClient<IFoo, Foo>()` for a typed client.
-- No interface for: static helpers and pure functions (`PanFormat`, `CardErrors`), records, settings, exceptions, per-request values built with `new` (`DownstreamBudget`, `DownstreamCall`), and framework abstractions already in use (`ILogger<T>`, `IOptions<T>`, `IValidateOptions<T>`, `HttpClient` with its `HttpMessageHandler`).
+- No interface for: static helpers and pure functions (`PanFormat`, `CardErrors`), records, settings, exceptions, per-request values built with `new` (`Pan`, `DownstreamBudget`, `DownstreamCall`), and framework abstractions already in use (`ILogger<T>`, `IOptions<T>`, `IValidateOptions<T>`, `HttpClient` with its `HttpMessageHandler`).
 - Keep an interface small (interface segregation): only what its consumers use. Put the contract's XML comment on the interface and the "how it works" remarks on the class.
 - One reason to change per class (single responsibility). Extend by adding an implementation or passing a delegate, not by editing the caller (open/closed), as `DownstreamCall.Recognise` does. No inheritance for reuse; `sealed` by default (Liskov).
 - An interface that no test substitutes is a smell: give each a unit test whose subject takes it.

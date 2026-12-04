@@ -29,7 +29,8 @@ public class PanFormatTests
         Assert.True(PanFormat.IsValid("4111111111111112"));
     }
 
-    private static readonly string[] NotCardNumberValues =
+    /// <summary>Shared with <c>PanTests</c>: one list of what isn't a card number.</summary>
+    internal static readonly string[] NotCardNumberValues =
     [
         "",
         "12345678901",                        // 11 digits

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using CardControl.Api.Cards;
 using CardControl.Api.Downstream;
 using CardControl.Api.Errors;
 using Microsoft.AspNetCore.Http;
@@ -15,7 +16,8 @@ namespace CardControl.Api.UnitTests;
 /// </summary>
 public class TokenisationClientTests
 {
-    private const string Pan = "4111111111111111";
+    private const string Digits = "4111111111111111";
+    private static readonly Pan CardNumber = new(Digits);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(7);
 
     private readonly IDownstreamCaller _caller = Substitute.For<IDownstreamCaller>();
@@ -43,7 +45,7 @@ public class TokenisationClientTests
     private async Task<DownstreamCall> TokeniseAsync(DownstreamBudget? budget = null)
     {
         using var ownBudget = budget is null ? new DownstreamBudget(CancellationToken.None, TimeSpan.FromMinutes(1)) : null;
-        await _client.TokeniseAsync(Pan, budget ?? ownBudget!);
+        await _client.TokeniseAsync(CardNumber, budget ?? ownBudget!);
         return _call!;
     }
 
@@ -53,7 +55,7 @@ public class TokenisationClientTests
     {
         using var budget = new DownstreamBudget(CancellationToken.None, TimeSpan.FromMinutes(1));
 
-        var token = await _client.TokeniseAsync(Pan, budget);
+        var token = await _client.TokeniseAsync(CardNumber, budget);
 
         Assert.Equal("ctok_from_the_tokeniser", token);
     }
@@ -85,7 +87,7 @@ public class TokenisationClientTests
     {
         using var budget = new DownstreamBudget(CancellationToken.None, TimeSpan.FromMinutes(1));
 
-        await _client.TokeniseAsync(Pan, budget);
+        await _client.TokeniseAsync(CardNumber, budget);
 
         Assert.Same(budget, _budget);
     }
@@ -153,7 +155,7 @@ public class TokenisationClientTests
         Assert.Equal(HttpMethod.Post, seen.Method);
         Assert.Equal("http://tokeniser.test/tokens", seen.Uri.AbsoluteUri);
         using var body = JsonDocument.Parse(seen.Body!);
-        Assert.Equal(Pan, body.RootElement.GetProperty("pan").GetString());
+        Assert.Equal(Digits, body.RootElement.GetProperty("pan").GetString());
         Assert.Single(body.RootElement.EnumerateObject());
     }
 

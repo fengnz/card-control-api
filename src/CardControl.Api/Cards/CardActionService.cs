@@ -7,7 +7,7 @@ namespace CardControl.Api.Cards;
 
 /// <remarks>
 /// Depends only on interfaces, so the order of the steps in design §3 is checked in unit tests with substitutes (D24).
-/// Not here yet, by plan (design §10): the <c>Pan</c> type (step 8). Until that is done this API must not be exposed.
+/// The card number is a <see cref="Pan"/> from the decryption to the tokenisation call, so nothing here can print it.
 /// </remarks>
 public sealed class CardActionService(
     IEntitlementPolicy entitlement,
@@ -24,9 +24,9 @@ public sealed class CardActionService(
         // Before decrypting and before any downstream call: it is cheap and needs no card data (design §3, D5).
         entitlement.EnsureEnabled(partner, input.CorporateId);
 
-        // The PAN lives only in this method and is only sent to the tokenisation API. Never log it.
+        // The PAN lives only in this method and is only sent to the tokenisation API.
         var pan = decryptor.Decrypt(input.EncryptedPan);
-        PanFormat.EnsureValid(pan);
+        pan.EnsureValid();
 
         // One budget for every downstream call of this request, retries included (design §5).
         using var budget = new DownstreamBudget(cancellationToken, downstream.Value.RequestBudget);

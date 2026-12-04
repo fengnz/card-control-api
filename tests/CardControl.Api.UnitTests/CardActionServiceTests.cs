@@ -22,9 +22,10 @@ public class CardActionServiceTests
     private const string Corporate = "CORP-1001";
     private const string User = "jane.smith@acme.example";
     private const string Jwe = "the.encrypted.pan.as.sent.by-the-partner";
-    private const string Pan = "4111111111111111";
+    private const string Digits = "4111111111111111";
     private const string CardToken = "ctok_unit_test";
 
+    private static readonly Pan CardNumber = new(Digits);
     private static readonly DateTimeOffset ReadAt = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset ChangedAt = new(2026, 2, 2, 0, 0, 0, TimeSpan.Zero);
 
@@ -38,8 +39,8 @@ public class CardActionServiceTests
     public CardActionServiceTests()
     {
         // Every step succeeds unless a test says otherwise.
-        _decryptor.Decrypt(Jwe).Returns(Pan);
-        _tokenisation.TokeniseAsync(Pan, Arg.Any<DownstreamBudget>()).Returns(CardToken);
+        _decryptor.Decrypt(Jwe).Returns(CardNumber);
+        _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>()).Returns(CardToken);
         _cardPlatform.GetAsync(CardToken, Arg.Any<DownstreamBudget>())
             .Returns(new CardPlatformCard("Active", "read-masked", ReadAt, Corporate));
         _cardPlatform.ChangeAsync(Arg.Any<CardAction>(), CardToken, User, Partner, Arg.Any<DownstreamBudget>())
@@ -90,7 +91,7 @@ public class CardActionServiceTests
         {
             _entitlement.EnsureEnabled(Partner, Corporate);
             _decryptor.Decrypt(Jwe);
-            _tokenisation.TokeniseAsync(Pan, Arg.Any<DownstreamBudget>());
+            _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>());
             _cardPlatform.GetAsync(CardToken, Arg.Any<DownstreamBudget>());
             _entitlement.EnsureOwns(Corporate, Corporate);
             _cardPlatform.ChangeAsync(CardAction.Lock, CardToken, User, Partner, Arg.Any<DownstreamBudget>());
@@ -160,7 +161,7 @@ public class CardActionServiceTests
     [InlineData("411111111111111a")]
     public async Task ExecuteAsync_DecryptedValueIsNotACardNumber_ThrowsInvalidPanAndNothingIsSentOn(string decrypted)
     {
-        _decryptor.Decrypt(Jwe).Returns(decrypted);
+        _decryptor.Decrypt(Jwe).Returns(new Pan(decrypted));
 
         var thrown = await Assert.ThrowsAsync<ApiException>(() => ExecuteAsync());
 
@@ -175,7 +176,7 @@ public class CardActionServiceTests
     public async Task ExecuteAsync_TokeniserRefusesTheNumber_ThrowsItAndTheCardPlatformIsNotReached()
     {
         var refusal = CardErrors.InvalidPan();
-        _tokenisation.TokeniseAsync(Pan, Arg.Any<DownstreamBudget>()).ThrowsAsync(refusal);
+        _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>()).ThrowsAsync(refusal);
 
         var thrown = await Assert.ThrowsAsync<ApiException>(() => ExecuteAsync());
 
@@ -250,7 +251,7 @@ public class CardActionServiceTests
     public async Task ExecuteAsync_AllThreeDownstreamCalls_ShareOneBudget()
     {
         var budgets = new List<DownstreamBudget>();
-        _tokenisation.TokeniseAsync(Pan, Arg.Do<DownstreamBudget>(budgets.Add)).Returns(CardToken);
+        _tokenisation.TokeniseAsync(CardNumber, Arg.Do<DownstreamBudget>(budgets.Add)).Returns(CardToken);
         _cardPlatform.GetAsync(CardToken, Arg.Do<DownstreamBudget>(budgets.Add))
             .Returns(new CardPlatformCard("Active", "m", ReadAt, Corporate));
         _cardPlatform.ChangeAsync(Arg.Any<CardAction>(), CardToken, User, Partner, Arg.Do<DownstreamBudget>(budgets.Add))
@@ -268,7 +269,7 @@ public class CardActionServiceTests
     {
         using var partner = new CancellationTokenSource();
         DownstreamBudget? seenByTheRead = null;
-        _tokenisation.TokeniseAsync(Pan, Arg.Any<DownstreamBudget>()).Returns(_ =>
+        _tokenisation.TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>()).Returns(_ =>
         {
             partner.Cancel();
             return CardToken;
@@ -291,8 +292,8 @@ public class CardActionServiceTests
         await ExecuteAsync();
 
         var others = _entitlement.ReceivedCalls().Concat(_cardPlatform.ReceivedCalls());
-        Assert.DoesNotContain(others, call => call.GetArguments().Any(argument => argument is string text && text.Contains(Pan)));
-        await _tokenisation.Received(1).TokeniseAsync(Pan, Arg.Any<DownstreamBudget>());
+        Assert.DoesNotContain(others, call => call.GetArguments().Any(argument => argument is Pan || argument is string text && text.Contains(Digits)));
+        await _tokenisation.Received(1).TokeniseAsync(CardNumber, Arg.Any<DownstreamBudget>());
     }
 
     [Fact]
@@ -306,7 +307,7 @@ public class CardActionServiceTests
         Assert.Contains(CardToken, entry.Message);
         Assert.Contains(Partner, entry.Message);
         Assert.Contains(User, entry.Message);
-        Assert.DoesNotContain(Pan, entry.Message);
+        Assert.DoesNotContain(Digits, entry.Message);
         Assert.DoesNotContain(Jwe, entry.Message);
     }
 }
