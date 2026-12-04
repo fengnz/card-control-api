@@ -1,3 +1,4 @@
+using System.Net;
 using CardControl.Api.Cards;
 using CardControl.Api.Errors;
 
@@ -17,7 +18,7 @@ public sealed class CardPlatformClient(HttpClient http)
         DownstreamErrors.ReadAsync<CardPlatformCard>(
             () => http.GetAsync($"cards/{Uri.EscapeDataString(cardToken)}", cancellationToken),
             cancellationToken,
-            onNotFound: CardErrors.NotFound());
+            onFailure: (failure, _) => Task.FromResult(failure.StatusCode == HttpStatusCode.NotFound ? CardErrors.NotFound() : null));
 
     public async Task<CardPlatformCard> ChangeAsync(
         CardAction action, string cardToken, string initiatingUser, string channel, CancellationToken cancellationToken)

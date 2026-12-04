@@ -1,4 +1,5 @@
 using System.Text;
+using CardControl.Api.Cards;
 using CardControl.Api.Errors;
 using CardControl.Api.Security.Jwe;
 using Microsoft.AspNetCore.Http;
@@ -91,6 +92,54 @@ public sealed class JweDecryptorTests : IDisposable
     public void Decrypt_Garbage_ThrowsInvalidEncryptedPan(string garbage)
     {
         AssertInvalidEncryptedPan(() => _decryptor.Decrypt(garbage));
+    }
+
+    // ---- JWE-03: what comes out is judged by PanFormat, so bytes that aren't text still decrypt ----
+
+    public static TheoryData<string> PlaintextsThatAreNotUtf8 => new()
+    {
+        "a UTF-16 number with a byte order mark",
+        "a lone continuation byte",
+        "a truncated multi-byte character",
+    };
+
+    [Theory]
+    [Trait("AC", "JWE-03")]
+    [MemberData(nameof(PlaintextsThatAreNotUtf8))]
+    public void Decrypt_PlaintextThatIsNotUtf8_ReturnsTextThatIsNotAPan(string scenario)
+    {
+        byte[] plaintext = scenario switch
+        {
+            "a UTF-16 number with a byte order mark" => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(BadJwe.Pan)],
+            "a lone continuation byte" => [.. Encoding.ASCII.GetBytes("411111111111111"), 0x80],
+            "a truncated multi-byte character" => [.. Encoding.ASCII.GetBytes("411111111111111"), 0xE2, 0x82],
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown test scenario."),
+        };
+        var jwe = TestJwe.EncryptWithHeader(TestJwe.GoodHeader(), plaintext, _keys.PublicKey);
+
+        var decrypted = _decryptor.Decrypt(jwe);
+
+        // Authenticated bytes that aren't a card number are the partner's mistake, not a bad JWE (design D22).
+        Assert.False(PanFormat.IsValid(decrypted));
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-03")]
+    public void Decrypt_EmptyPlaintext_ReturnsEmptyText()
+    {
+        var jwe = TestJwe.EncryptWithHeader(TestJwe.GoodHeader(), [], _keys.PublicKey);
+
+        Assert.Equal("", _decryptor.Decrypt(jwe));
+    }
+
+    [Fact]
+    [Trait("AC", "JWE-03")]
+    public void Decrypt_DigitsWithSpaces_ReturnsThemUntouched()
+    {
+        // Nothing is cleaned up on the way: PanFormat refuses the spaces, so the partner is told.
+        var jwe = TestJwe.Encrypt("4111 1111 1111 1111", _keys.PublicKey);
+
+        Assert.Equal("4111 1111 1111 1111", _decryptor.Decrypt(jwe));
     }
 
     private static ApiException AssertInvalidEncryptedPan(Action decrypt)

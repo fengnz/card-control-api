@@ -6,8 +6,8 @@ namespace CardControl.Api.Cards;
 
 /// <summary>Locks or unlocks a card for the partner: decrypt the PAN, exchange it for a card token, change the card.</summary>
 /// <remarks>
-/// Not here yet, by plan (design §10): the PAN format check (step 6), downstream error mapping, timeouts and retries
-/// (step 7), and the <c>Pan</c> type (step 8). Until those are done this API must not be exposed.
+/// Not here yet, by plan (design §10): downstream error mapping, timeouts and retries (step 7), and the <c>Pan</c>
+/// type (step 8). Until those are done this API must not be exposed.
 /// </remarks>
 public sealed class CardActionService(
     EntitlementPolicy entitlement,
@@ -24,6 +24,7 @@ public sealed class CardActionService(
 
         // The PAN lives only in this method and is only sent to the tokenisation API. Never log it.
         var pan = decryptor.Decrypt(input.EncryptedPan);
+        PanFormat.EnsureValid(pan);
         var cardToken = await tokenisation.TokeniseAsync(pan, cancellationToken);
 
         // The allow-list says which corporates the partner may name. This says the card really belongs to the one it

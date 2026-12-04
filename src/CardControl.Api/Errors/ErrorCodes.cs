@@ -11,6 +11,7 @@ public static class ErrorCodes
     public const string CardNotFound = "CardNotFound";
     public const string InvalidRequest = "InvalidRequest";
     public const string InvalidEncryptedPan = "InvalidEncryptedPan";
+    public const string InvalidPan = "InvalidPan";
     public const string DownstreamError = "DownstreamError";
     public const string InternalError = "InternalError";
 }

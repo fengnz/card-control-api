@@ -9,4 +9,12 @@ public static class CardErrors
     /// </summary>
     public static ApiException NotFound() =>
         new(StatusCodes.Status404NotFound, ErrorCodes.CardNotFound, "Card not found", isRejection: true);
+
+    /// <summary>
+    /// The one answer for a decrypted value that isn't a card number, whether this API's format check or the
+    /// tokenisation API's Luhn check says so. Fixed text and no detail: nothing about the value, not even its
+    /// length, and the two checks can't be told apart.
+    /// </summary>
+    public static ApiException InvalidPan() =>
+        new(StatusCodes.Status400BadRequest, ErrorCodes.InvalidPan, "The card number isn't valid", isRejection: true);
 }

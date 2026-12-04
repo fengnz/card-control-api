@@ -14,6 +14,7 @@ namespace CardControl.Api.Security.Jwe;
 /// <remarks>
 /// Every failure is the same <see cref="ErrorCodes.InvalidEncryptedPan"/> with no detail, so error responses
 /// can't be used to probe the key. The content key and the decrypted bytes are wiped as soon as they are used.
+/// Whether what came out is a card number is not decided here: see <see cref="Cards.PanFormat"/>.
 /// </remarks>
 public sealed class JweDecryptor(JweKeyStore keys)
 {
@@ -25,8 +26,6 @@ public sealed class JweDecryptor(JweKeyStore keys)
 
     private static readonly SearchValues<char> Base64UrlAlphabet =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
-
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>Returns the decrypted PAN. The caller must never log it.</summary>
     public string Decrypt(string compactJwe)
@@ -77,7 +76,10 @@ public sealed class JweDecryptor(JweKeyStore keys)
             using var aes = new AesGcm(contentKey, TagBytes);
             aes.Decrypt(iv, ciphertext, tag, plaintext, Encoding.ASCII.GetBytes(encodedHeader));
 
-            return StrictUtf8.GetString(plaintext);
+            // Not strict on purpose. The tag has authenticated these bytes, so refusing bad UTF-8 would not protect the
+            // key; it would only blame the JWE when the partner encoded the number wrongly (UTF-16, say). Bad bytes
+            // become U+FFFD, which is never a digit, so the format check refuses the value as InvalidPan (D22).
+            return Encoding.UTF8.GetString(plaintext);
         }
         finally
         {

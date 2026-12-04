@@ -19,8 +19,9 @@ public sealed record CardActionRequest(
     string? CorporateId,
     [property: Required]
     [property: MaxLength(CardActionInputReader.MaxEncryptedPanLength)]
-    [property: Description("The card number encrypted for the bank, as a compact JWE (RSA-OAEP-256, A256GCM). In Development, "
-                           + "from the starter folder: dotnet run tools/jwe-tool.cs -- encrypt --key .dev-keys/bank-dev-1.public.pem <PAN>")]
+    [property: Description("The card number encrypted for the bank, as a compact JWE (RSA-OAEP-256, A256GCM). The number is "
+                           + "12 to 19 digits, as UTF-8, with no spaces or dashes. In Development, from the starter folder: "
+                           + "dotnet run tools/jwe-tool.cs -- encrypt --key .dev-keys/bank-dev-1.public.pem <PAN>")]
     string? EncryptedPan);
 
 /// <summary>

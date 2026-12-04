@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 
 namespace CardControl.Api.IntegrationTests.TestSupport;
 
@@ -52,6 +54,18 @@ public sealed class FakeDownstream : HttpMessageHandler
 
     /// <summary>What the tokenisation API answers for a valid PAN.</summary>
     public static HttpResponseMessage TokenResponse() => Json(new { cardToken = CardToken });
+
+    /// <summary>
+    /// An error as the starter stubs write it: Problem Details with the machine-readable <c>code</c>. A fake can
+    /// put anything in <paramref name="detail"/>, for example the number it was sent.
+    /// </summary>
+    public static HttpResponseMessage Problem(HttpStatusCode status, string code, string detail) => new(status)
+    {
+        Content = new StringContent(
+            JsonSerializer.Serialize(new { title = code, status = (int)status, detail, code }),
+            Encoding.UTF8,
+            "application/problem+json"),
+    };
 
     /// <summary>What the card platform answers after a lock or unlock: the updated card.</summary>
     public static HttpResponseMessage CardResponse(string status, string? corporateId = DefaultCorporateId) => Json(new

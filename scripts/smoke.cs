@@ -33,6 +33,7 @@ const string OtherCorporatePan = "4012888888881881"; // a CORP-2002 card
 const string NoCorporatePan = "4000000000003220"; // a card with no corporate
 const string UnknownPan = "4000000000000002"; // a valid number the card platform doesn't know
 const string NotEnabledPan = "4000002500003155"; // a CORP-3003 card: CORP-3003 is enabled for nobody
+const string FailsLuhnPan = "4111111111111112"; // twelve to nineteen digits, but the tokenisation API refuses it
 
 var api = (Environment.GetEnvironmentVariable("SMOKE_API_URL") ?? "http://localhost:5100").TrimEnd('/');
 var starter = Path.Combine(RepoRoot(), "starter");
@@ -91,6 +92,7 @@ try
     var noCorporateJwe = await EncryptAsync(NoCorporatePan);
     var unknownJwe = await EncryptAsync(UnknownPan);
     var notEnabledJwe = await EncryptAsync(NotEnabledPan);
+    var failsLuhnJwe = await EncryptAsync(FailsLuhnPan);
 
     // ---- The checks, in the order of design section 7.3 ----
     Console.WriteLine();
@@ -149,6 +151,16 @@ try
     await CheckAsync($"Lock {NotEnabledPan} as CORP-3003 (enabled for nobody): 403 CorporateNotEnabled, nothing changed", async () =>
         ExpectProblem(await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-3003", notEnabledJwe), HttpStatusCode.Forbidden, "CorporateNotEnabled")
         ?? await AuditTotalIsAsync(auditBaseline));
+
+    await CheckAsync($"Lock {FailsLuhnPan} (fails the Luhn check) as CORP-1001: 400 InvalidPan, nothing changed, the answer repeats neither the number nor the JWE", async () =>
+    {
+        var response = await CardCallAsync("lock", partner, "smoke.tester@acme.example", "CORP-1001", failsLuhnJwe);
+        return ExpectProblem(response, HttpStatusCode.BadRequest, "InvalidPan")
+            ?? (response.Body.Contains(FailsLuhnPan) || response.Body.Contains(failsLuhnJwe)
+                ? "the answer repeats the number or the JWE"
+                : null)
+            ?? await AuditTotalIsAsync(auditBaseline);
+    });
 
     await CheckAsync("partner-readonly token (no role): 403 Forbidden, the card platform was not called", async () =>
         ExpectProblem(await CardCallAsync("lock", readOnly, "smoke.tester@acme.example", "CORP-1001", activeJwe), HttpStatusCode.Forbidden, "Forbidden")

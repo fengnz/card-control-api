@@ -84,6 +84,23 @@ public class CardOperationTests
         Assert.Equal("partner-app", entry.Channel);
     }
 
+    [Theory]
+    [Trait("AC", "JWE-04")]
+    [InlineData(CardRequest.LockRoute)]
+    [InlineData(CardRequest.UnlockRoute)]
+    public async Task A_number_that_fails_the_Luhn_check_is_refused_by_the_tokeniser_and_nothing_reaches_the_card_platform(string route)
+    {
+        using var factory = new StubbedApiFactory();
+        const string failsLuhn = "4111111111111112";
+
+        using var response = await factory.SendAsync(factory.RequestFor(failsLuhn, route));
+
+        var body = await response.IsProblemAsync(HttpStatusCode.BadRequest, "InvalidPan");
+        Assert.DoesNotContain(failsLuhn, body);
+        using var cardPlatform = factory.CreateCardPlatformClient();
+        Assert.Empty((await cardPlatform.GetFromJsonAsync<JsonElement[]>("/admin/audit"))!);
+    }
+
     private static async Task<CardView> GetCardAsync(StubbedApiFactory factory, string cardToken)
     {
         using var cardPlatform = factory.CreateCardPlatformClient();

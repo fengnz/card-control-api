@@ -15,19 +15,24 @@ internal static class DownstreamErrors
 
     /// <summary>
     /// Sends the request and reads a JSON body, turning every downstream failure into <see cref="Unexpected"/>,
-    /// except a 404 when the caller says what that means (<paramref name="onNotFound"/>).
+    /// except the ones the caller knows the meaning of: <paramref name="onFailure"/> is given an unsuccessful response
+    /// and returns the error to throw for it, or <c>null</c> when it doesn't recognise the response.
     /// </summary>
     public static async Task<T> ReadAsync<T>(
-        Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken, ApiException? onNotFound = null)
+        Func<Task<HttpResponseMessage>> send,
+        CancellationToken cancellationToken,
+        Func<HttpResponseMessage, CancellationToken, Task<ApiException?>>? onFailure = null)
         where T : class
     {
         try
         {
             using var response = await send();
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound && onNotFound is not null)
-                throw onNotFound;
             if (!response.IsSuccessStatusCode)
+            {
+                if (onFailure is not null && await onFailure(response, cancellationToken) is { } known)
+                    throw known;
                 throw Unexpected();
+            }
 
             return await response.Content.ReadFromJsonAsync<T>(cancellationToken) ?? throw Unexpected();
         }
@@ -36,4 +41,17 @@ internal static class DownstreamErrors
             throw Unexpected();
         }
     }
+
+    /// <summary>
+    /// The machine-readable <c>code</c> of a downstream error body, or <c>null</c> when it has none. Nothing else in
+    /// the body is read or kept: a downstream error can echo what it was sent, and the tokenisation API is sent a
+    /// PAN. The caller compares the code with the ones it knows and never logs or returns it (design §5).
+    /// </summary>
+    public static async Task<string?> ErrorCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var body = await response.Content.ReadFromJsonAsync<ErrorBody>(cancellationToken);
+        return body?.Code;
+    }
+
+    private sealed record ErrorBody(string? Code);
 }

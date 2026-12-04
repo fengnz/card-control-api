@@ -27,6 +27,8 @@ public class SecurityEventTests : IClassFixture<ApiFactory>
     [InlineData("missing-initiating-user")]
     [InlineData("bad-corporate-id")]
     [InlineData("undecryptable-pan")]
+    [InlineData("not-a-card-number")]
+    [InlineData("number-the-tokeniser-refuses")]
     [InlineData("corporate-not-enabled")]
     [InlineData("unknown-partner")]
     [InlineData("card-of-another-corporate")]
@@ -52,6 +54,14 @@ public class SecurityEventTests : IClassFixture<ApiFactory>
             case "undecryptable-pan":
                 request = request with { EncryptedPan = "garbage-that-is-not-a-jwe" };
                 (status, code, corporate, user) = (HttpStatusCode.BadRequest, "InvalidEncryptedPan", "CORP-1001", "jane.smith@acme.example");
+                break;
+            case "not-a-card-number":
+                request = request with { EncryptedPan = _factory.EncryptPan("4111-1111-1111-1111") };
+                (status, code, corporate, user) = (HttpStatusCode.BadRequest, "InvalidPan", "CORP-1001", "jane.smith@acme.example");
+                break;
+            case "number-the-tokeniser-refuses":
+                _factory.Downstream.Respond = _ => FakeDownstream.Problem(HttpStatusCode.BadRequest, "InvalidPan", "refused");
+                (status, code, corporate, user) = (HttpStatusCode.BadRequest, "InvalidPan", "CORP-1001", "jane.smith@acme.example");
                 break;
             case "corporate-not-enabled":
                 request = request with { CorporateId = "CORP-3003" };
