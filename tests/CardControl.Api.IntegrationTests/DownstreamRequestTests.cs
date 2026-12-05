@@ -14,10 +14,12 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
 {
     private readonly ApiFactory _factory;
 
+    /// <summary>Each test starts with nothing recorded or logged.</summary>
     public DownstreamRequestTests(ApiFactory factory)
     {
         _factory = factory;
         _factory.Downstream.Reset();
+        _factory.Logs.Clear();
     }
 
     [Theory]
@@ -105,24 +107,27 @@ public class DownstreamRequestTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
-    [Trait("AC", "OPS-01")]
-    public async Task Success_is_logged_once_with_who_and_which_card_and_without_the_pan()
+    [Trait("AC", "AUD-03")]
+    [Trait("AC", "PAN-01")]
+    public async Task Success_is_logged_once_with_the_partner_and_the_card_and_without_the_user_or_the_pan()
     {
+        const string user = "log-check.user@acme.example";
         var encryptedPan = _factory.EncryptPan(TestPans.CorporateOneActive);
         var request = _factory.RequestFor(TestPans.CorporateOneActive) with
         {
             EncryptedPan = encryptedPan,
-            InitiatingUser = ["log-check.user@acme.example"],
+            InitiatingUser = [user],
         };
 
         using var response = await _factory.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var entry = Assert.Single(_factory.Logs.Entries, e => e.Message.Contains("log-check.user@acme.example"));
+        var entry = Assert.Single(_factory.Logs.Entries, e => e.Message.Contains(FakeDownstream.CardToken));
         Assert.Equal(LogLevel.Information, entry.Level);
         Assert.Contains("partner-app", entry.Message);
         Assert.Contains("CORP-1001", entry.Message);
-        Assert.Contains(FakeDownstream.CardToken, entry.Message);
+        // Who made the change is in the card platform's audit trail; no log entry keeps a copy (design §4.5, D30).
+        Assert.DoesNotContain(_factory.Logs.Entries, e => e.Everything.Contains(user));
         // Nothing the API logs, for this request or any other, contains the PAN or its JWE (ApiFactory.SendAsync scans it as well, at every level).
         Assert.DoesNotContain(_factory.Logs.Entries, e => e.Message.Contains(TestPans.CorporateOneActive) || e.Message.Contains(encryptedPan));
     }

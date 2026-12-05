@@ -12,11 +12,12 @@ public sealed record CardRequest
     public const string LockRoute = "/v1/cards/lock";
     public const string UnlockRoute = "/v1/cards/unlock";
     public const string InitiatingUserHeader = "X-Initiating-User";
+    public const string DefaultUser = "jane.smith@acme.example";
 
     public string Route { get; init; } = LockRoute;
 
     /// <summary>One entry per header line. Empty sends no header, two entries send the header twice.</summary>
-    public string[] InitiatingUser { get; init; } = ["jane.smith@acme.example"];
+    public string[] InitiatingUser { get; init; } = [DefaultUser];
 
     /// <summary><c>null</c> leaves the field out of the body.</summary>
     public string? CorporateId { get; init; } = "CORP-1001";

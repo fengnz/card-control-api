@@ -159,7 +159,7 @@ dotnet test                      # from the repository root; no services, no key
 dotnet run scripts/smoke.cs      # 15 end-to-end checks against running services; resets the stubs' data first
 ```
 
-- **Unit** (`tests/CardControl.Api.UnitTests`, 648 tests): no host. Classes are tested alone with NSubstitute doubles for
+- **Unit** (`tests/CardControl.Api.UnitTests`, 649 tests): no host. Classes are tested alone with NSubstitute doubles for
   their interfaces. Named `Method_Scenario_Expected`.
 - **Integration** (`tests/CardControl.Api.IntegrationTests`, 335 tests): the real API in `WebApplicationFactory`, with the
   downstream services faked at the `HttpMessageHandler`, or with the real starter stubs and identity provider running in
@@ -217,11 +217,14 @@ From design [§8](docs/design.md#8-assumptions-and-open-questions), where the op
 6. The partner can handle Problem Details, and the `code` values are part of the contract.
 7. Each request is independent; the API has no storage.
 8. The card token is an internal surrogate, not card data, so it is safe to log. It still isn't returned.
+9. The initiating user is personal data. It is logged only in the security event of a request the API refuses itself,
+   because nothing else records who tried; a request that reaches the card platform is in its audit trail and the
+   API's log keeps no copy (D30). How long those logs are kept and who can read them is set where they are stored.
 
 Open questions I'd put to the product owner: whether unlock needs stronger controls than lock; whether a repeated lock
 should be 200 and not the 409 chosen here (it makes a retry after a 5xx safe); whether the initiating user is always an
-email; whether requests the API itself rejects should also reach the card platform's audit trail; and whether partners
-need rate limits.
+email, or could be an opaque staff ID so that less personal data is kept; whether requests the API itself rejects
+should also reach the card platform's audit trail; and whether partners need rate limits.
 
 Three decisions a reviewer is likely to question: 409 and not 200 for a repeated lock ([§2](docs/design.md#2-api-contract));
 the request is read by hand, with `ReadFromJsonAsync` and explicit rules, and not bound by the framework (D27); and
@@ -274,14 +277,15 @@ I used Claude Code (Anthropic's CLI agent) throughout, and `CLAUDE.md` is the st
 the rules about the PAN, the design principles, and the workflow.
 
 - **Design first.** The design document came before the code, and the code follows it. When a decision changed, the
-  design was changed in the same commit; the decision log (D1 to D29) is the trail.
+  design was changed in the same commit; the decision log (D1 to D30) is the trail.
 - **One step at a time.** Each step of the delivery plan ([§10](docs/design.md#10-delivery-plan)) was planned in Claude
   Code's plan mode, and I approved the plan before it wrote any code. It then implemented the step, wrote the tests with
   their acceptance criteria IDs, and ran the result against the real stubs with `demo.cs` and `smoke.cs`. For the PAN
   handling and what followed it also broke its own code on purpose to see the tests fail. Commits were made when I asked for them, small, with history kept.
 - **Questions I asked,** which changed the design: how much coverage the unit tests give and whether it should be 100%;
   why the framework's request binding and JSON handling aren't used; whether downstream throttling and resilience are
-  needed, or left to the service mesh. The answers became D27 and D28 and the notes above.
+  needed, or left to the service mesh; whether the initiating user is personal data that shouldn't be logged. The
+  answers became D27, D28 and D30 and the notes above.
 - **What the checks found.** The scan for the PAN in every log entry found the HTTP client factory logging the whole
   exception of a failed downstream call, which can carry the number: its logging is switched off, so `DownstreamCaller`,
   which logs only the exception's type name, is the only writer. A unit test for the key store found that a public key was

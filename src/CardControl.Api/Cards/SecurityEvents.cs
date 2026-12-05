@@ -11,6 +11,8 @@ namespace CardControl.Api.Cards;
 /// user, and the trace ID that is also in the error response. The corporate and the user are logged only once they
 /// have passed validation (no control characters, bounded length), so a caller can't forge a log line with them.
 /// Never logged: the PAN, the JWE, the token, or any value that failed validation.
+/// The initiating user is personal data, and this is the only place it is logged: for a refused request this entry is
+/// the only record of who tried. A request that reached the card platform is in its audit trail instead (D30).
 /// </remarks>
 public sealed class SecurityEvents(ILogger<SecurityEvents> logger) : ISecurityEvents
 {

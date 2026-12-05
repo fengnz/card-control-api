@@ -265,4 +265,19 @@ public class CardActionInputReaderTests
         Assert.DoesNotContain(marker, exception.Detail);
         Assert.DoesNotContain(marker, exception.Message);
     }
+
+    // ---- What the input prints ----
+
+    [Fact]
+    [Trait("AC", "AUD-03")]
+    public void ToString_CardActionInput_LeavesTheInitiatingUserOut()
+    {
+        var input = new CardActionInput(User, "CORP-1001", "a.b.c.d.e");
+
+        var text = input.ToString();
+
+        // Personal data, logged only by the security event of a refused request (design §4.5, D30).
+        Assert.DoesNotContain(User, text);
+        Assert.Contains("CORP-1001", text);
+    }
 }

@@ -9,10 +9,13 @@ namespace CardControl.Api.Cards;
 /// <summary>What the partner sent, checked against the rules in design §2.</summary>
 public sealed record CardActionInput(string InitiatingUser, string CorporateId, string EncryptedPan)
 {
-    /// <summary>Leaves the JWE out of what <see cref="object.ToString"/> prints, so logging the input can't show it.</summary>
+    /// <summary>
+    /// Leaves the JWE and the initiating user out of what <see cref="object.ToString"/> prints, so logging the input
+    /// can't show the card number's ciphertext or add a copy of personal data (design §4.5, D30).
+    /// </summary>
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"{nameof(InitiatingUser)} = {InitiatingUser}, {nameof(CorporateId)} = {CorporateId}");
+        builder.Append($"{nameof(CorporateId)} = {CorporateId}");
         return true;
     }
 }

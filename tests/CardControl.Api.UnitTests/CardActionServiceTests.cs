@@ -298,7 +298,8 @@ public class CardActionServiceTests
 
     [Fact]
     [Trait("AC", "PAN-01")]
-    public async Task ExecuteAsync_Success_LogsOneInformationWithTheCardTokenAndNeitherThePanNorTheJwe()
+    [Trait("AC", "AUD-03")]
+    public async Task ExecuteAsync_Success_LogsOneInformationWithTheCardTokenAndNotTheUserThePanOrTheJwe()
     {
         await ExecuteAsync();
 
@@ -306,7 +307,9 @@ public class CardActionServiceTests
         Assert.Equal(LogLevel.Information, entry.Level);
         Assert.Contains(CardToken, entry.Message);
         Assert.Contains(Partner, entry.Message);
-        Assert.Contains(User, entry.Message);
+        Assert.Contains(Corporate, entry.Message);
+        // The card platform's audit trail records who made the change; the log doesn't keep a copy (D30).
+        Assert.DoesNotContain(User, entry.Everything);
         LeakScan.AssertNone(_logs.Entries, Secrets);
     }
 

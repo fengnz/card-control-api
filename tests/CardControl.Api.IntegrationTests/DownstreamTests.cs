@@ -338,6 +338,7 @@ public class DownstreamTests : IClassFixture<ApiFactory>
     [Trait("AC", "OPS-04")]
     [Trait("AC", "OPS-05")]
     [Trait("AC", "AUD-02")]
+    [Trait("AC", "AUD-03")]
     [MemberData(nameof(RefusalsThePlatformMakes))]
     public async Task A_refusal_of_the_change_is_passed_on_with_the_same_status_and_code_and_without_the_platforms_text(
         string route, int status, string code, string title)
@@ -358,6 +359,8 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         Assert.Contains($"status {status}", entry.Message);
         Assert.Contains($"code {code}", entry.Message);
         Assert.DoesNotContain("Their own text", entry.Message);
+        // The attempt and who made it are in the card platform's audit trail, so the user is in no log entry (D30).
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Everything.Contains(CardRequest.DefaultUser));
     }
 
     [Theory]

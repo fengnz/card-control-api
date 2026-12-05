@@ -40,9 +40,11 @@ public sealed class CardActionService(
         // The channel is the authenticated partner, taken from the token and not from anything the caller sent.
         var card = await cardPlatform.ChangeAsync(action, cardToken, input.InitiatingUser, partner, budget);
 
+        // Not the initiating user: it is personal data, and the card platform's audit trail already records who made
+        // this change. The card token and the time find that entry (design §4.5, D30).
         logger.LogInformation(
-            "Card {Action} succeeded for partner {Partner}, corporate {CorporateId}, initiating user {InitiatingUser}, card token {CardToken}",
-            action, partner, input.CorporateId, input.InitiatingUser, cardToken);
+            "Card {Action} succeeded for partner {Partner}, corporate {CorporateId}, card token {CardToken}",
+            action, partner, input.CorporateId, cardToken);
 
         return new CardSummary(card.Status!, card.MaskedPan!, card.UpdatedAt!.Value);
     }

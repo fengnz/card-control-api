@@ -224,7 +224,6 @@ public class PanTests
 
         Assert.DoesNotContain(jwe, text);
         Assert.DoesNotContain("eyJ", text);
-        Assert.Contains("jane.smith@acme.example", text);
         Assert.Contains("CORP-1001", text);
     }
 }
