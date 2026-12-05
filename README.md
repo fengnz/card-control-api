@@ -162,9 +162,10 @@ dotnet run scripts/smoke.cs      # 15 end-to-end checks against running services
 - **Unit** (`tests/CardControl.Api.UnitTests`, 649 tests): no host. Classes are tested alone with NSubstitute doubles for
   their interfaces. Named `Method_Scenario_Expected`.
 - **Integration** (`tests/CardControl.Api.IntegrationTests`, 335 tests): the real API in `WebApplicationFactory`, with the
-  downstream services faked at the `HttpMessageHandler`, or with the real starter stubs and identity provider running in
-  the test process.
-- **Smoke** (`scripts/smoke.cs`): the whole system as separate processes, including the real jwe-tool.
+  downstream services faked at the `HttpMessageHandler`, or with the real starter stubs running in the test process.
+  Tokens are signed with a test key, not by the mock identity provider.
+- **Smoke** (`scripts/smoke.cs`): the whole system as separate processes, including the real identity provider and
+  jwe-tool.
 - Every acceptance criterion in design [§7.1](docs/design.md#71-acceptance-criteria) has tests carrying its ID
   (`[Trait("AC", "ENT-03")]`). Every Fakes and Stubs test that sends a card number also scans everything the API logged,
   at every level, and the response, for the number and its JWE (PAN-01).
@@ -220,6 +221,11 @@ From design [§8](docs/design.md#8-assumptions-and-open-questions), where the op
 9. The initiating user is personal data. It is logged only in the security event of a request the API refuses itself,
    because nothing else records who tried; a request that reaches the card platform is in its audit trail and the
    API's log keeps no copy (D30). How long those logs are kept and who can read them is set where they are stored.
+10. In production the identity provider is Entra ID, and the API's app registration asks for v2.0 access tokens
+    (`api.requestedAccessTokenVersion: 2` in the app manifest, `accessTokenAcceptedVersion` in its older format).
+    Those carry `azp`, and the API's client ID as `aud`; a v1.0 token is refused.
+11. The partner puts the bank key's `kid` in every JWE header, as jwe-tool does, so a new key can be added before the
+    old one is retired.
 
 Open questions I'd put to the product owner: whether unlock needs stronger controls than lock; whether a repeated lock
 should be 200 and not the 409 chosen here (it makes a retry after a 5xx safe); whether the initiating user is always an
@@ -235,7 +241,9 @@ retries stay in the app while the mesh gets connection-level protection only (D2
 The full list is design [§9](docs/design.md#9-future-work). The main points:
 
 - **Key handling.** The JWE private key is a file, as the starter provides it. In production it should be in Key Vault
-  with unwrapping done there, and AKS Workload Identity. Replay protection for JWEs is not built.
+  with unwrapping done there, and AKS Workload Identity. Replay protection for JWEs is not built. The partner
+  authenticates with a client secret, the only kind the mock identity provider supports; in production it should be a
+  certificate, required through the token's `azpacr` claim.
 - **The PAN is a .NET string in memory** for the time the request takes. The `Pan` type keeps it out of logs and
   responses, but a string can't be wiped. Bytes, zeroed after use, with Key Vault unwrapping and no crash dumps, would
   shorten that, not remove it.
@@ -255,8 +263,9 @@ What is built has limits too:
   split or encoded would pass, and it can't see process memory or the stubs' own logs.
 - That `Pan.Reveal()` has one caller in `src/` is a rule in `CLAUDE.md`, a review point and a test of the type's public
   surface, not something the compiler enforces.
-- The mesh settings in D28 are documented and can't be tested here. Istio's defaults are described "as far as I know"
-  and need checking against the version in use.
+- The mesh settings in D28 are documented and can't be tested here. Istio's default retries have changed between
+  versions: from at least 1.10 to 1.23 they also retried a 503, which would send a lock twice, and 1.24 put that behind
+  a flag. They need checking against the version in use ([§5](docs/design.md#5-downstream-integration)).
 - A few interfaces have one implementation, because the rule is an interface for every injected class (D24).
 - Only macOS was used.
 
@@ -266,10 +275,7 @@ None. `git diff f194aee -- starter` is empty (`f194aee` is the commit that added
 
 ## Time spent
 
-About 9 hours, an estimate from the commit times: about 2.5 hours from 23:30 on 3 December to 02:00 on 4 December (the
-design, authentication, decryption, lock and unlock, entitlement), and about 6 hours on the evening of 4 December
-(the split of the tests, the demo script, downstream timeouts and the retry, the `Pan` type, the leak scan), and the last
-half hour for this README.
+About 12 hours in total.
 
 ## How AI was used
 
@@ -281,15 +287,14 @@ the rules about the PAN, the design principles, and the workflow.
 - **One step at a time.** Each step of the delivery plan ([§10](docs/design.md#10-delivery-plan)) was planned in Claude
   Code's plan mode, and I approved the plan before it wrote any code. It then implemented the step, wrote the tests with
   their acceptance criteria IDs, and ran the result against the real stubs with `demo.cs` and `smoke.cs`. For the PAN
-  handling and what followed it also broke its own code on purpose to see the tests fail. Commits were made when I asked for them, small, with history kept.
+  handling and what followed it also broke its own code on purpose to see the tests fail. Commits were made when I
+  asked for them, small, with history kept.
 - **Questions I asked,** which changed the design: how much coverage the unit tests give and whether it should be 100%;
   why the framework's request binding and JSON handling aren't used; whether downstream throttling and resilience are
   needed, or left to the service mesh; whether the initiating user is personal data that shouldn't be logged. The
   answers became D27, D28 and D30 and the notes above.
 - **What the checks found.** The scan for the PAN in every log entry found the HTTP client factory logging the whole
   exception of a failed downstream call, which can carry the number: its logging is switched off, so `DownstreamCaller`,
-  which logs only the exception's type name, is the only writer. A unit test for the key store found that a public key was
-  accepted as the private one and failed only at the first request: the key must now prove it can unwrap a key at startup
-  (D29).
-- **What it can't do for me.** It doesn't know my time, my environment beyond this machine, or what the product owner
-  would answer to the open questions above. Everything is tested on macOS only, and the PowerShell snippet was not run.
+  which logs only the exception's type name, is the only writer (D26). A unit test for the key store found that a
+  public key was accepted as the private one and failed only at the first request: the key must now prove it can
+  unwrap a key at startup (D29).
