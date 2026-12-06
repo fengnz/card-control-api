@@ -26,17 +26,24 @@ public static class CardActionSetup
         // whole exception with its message at Information. DownstreamCaller already logs every attempt under the rules
         // of design §5 (the exception's type only, no address), so those lines would be a second, unfiltered way for
         // text from a failure to reach the log (PAN-01, DS-09).
+        //
+        // No redirects: on a 307 or 308 the handler would send the same request again, body included, to whatever
+        // Location names, and the tokenisation request's body is the PAN. A 3xx is an answer this API doesn't know,
+        // so DownstreamCaller makes it a 502 like any other (DS-10, D31). The test hosts replace this handler with
+        // their fakes, so CardActionSetupTests checks the one built here.
         services.AddHttpClient<ITokenisationClient, TokenisationClient>((provider, client) =>
             {
                 client.BaseAddress = new Uri(provider.GetRequiredService<IOptions<TokenisationSettings>>().Value.BaseUrl);
                 client.Timeout = Timeout.InfiniteTimeSpan;
             })
+            .UseSocketsHttpHandler((handler, _) => handler.AllowAutoRedirect = false)
             .RemoveAllLoggers();
         services.AddHttpClient<ICardPlatformClient, CardPlatformClient>((provider, client) =>
             {
                 client.BaseAddress = new Uri(provider.GetRequiredService<IOptions<CardPlatformSettings>>().Value.BaseUrl);
                 client.Timeout = Timeout.InfiniteTimeSpan;
             })
+            .UseSocketsHttpHandler((handler, _) => handler.AllowAutoRedirect = false)
             .RemoveAllLoggers();
 
         services.AddScoped<ICardActionService, CardActionService>();

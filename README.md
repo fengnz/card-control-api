@@ -159,9 +159,9 @@ dotnet test                      # from the repository root; no services, no key
 dotnet run scripts/smoke.cs      # 15 end-to-end checks against running services; resets the stubs' data first
 ```
 
-- **Unit** (`tests/CardControl.Api.UnitTests`, 649 tests): no host. Classes are tested alone with NSubstitute doubles for
+- **Unit** (`tests/CardControl.Api.UnitTests`, 651 tests): no host. Classes are tested alone with NSubstitute doubles for
   their interfaces. Named `Method_Scenario_Expected`.
-- **Integration** (`tests/CardControl.Api.IntegrationTests`, 335 tests): the real API in `WebApplicationFactory`, with the
+- **Integration** (`tests/CardControl.Api.IntegrationTests`, 341 tests): the real API in `WebApplicationFactory`, with the
   downstream services faked at the `HttpMessageHandler`, or with the real starter stubs running in the test process.
   Tokens are signed with a test key, not by the mock identity provider.
 - **Smoke** (`scripts/smoke.cs`): the whole system as separate processes, including the real identity provider and
@@ -283,7 +283,7 @@ I used Claude Code (Anthropic's CLI agent) throughout, and `CLAUDE.md` is the st
 the rules about the PAN, the design principles, and the workflow.
 
 - **Design first.** The design document came before the code, and the code follows it. When a decision changed, the
-  design was changed in the same commit; the decision log (D1 to D30) is the trail.
+  design was changed in the same commit; the decision log (D1 to D31) is the trail.
 - **One step at a time.** Each step of the delivery plan ([§10](docs/design.md#10-delivery-plan)) was planned in Claude
   Code's plan mode, and I approved the plan before it wrote any code. It then implemented the step, wrote the tests with
   their acceptance criteria IDs, and ran the result against the real stubs with `demo.cs` and `smoke.cs`. For the PAN

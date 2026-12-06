@@ -321,6 +321,44 @@ public class DownstreamTests : IClassFixture<ApiFactory>
         Assert.Equal(call switch { "tokenise" => 1, "card read" => 2, _ => 3 }, sent.Count);
     }
 
+    // ---- DS-10: a redirect is an answer, never followed ----
+
+    public static TheoryData<string, int> Redirects
+    {
+        get
+        {
+            var data = new TheoryData<string, int>();
+            foreach (var call in new[] { "tokenise", "card read", "lock" })
+                foreach (var status in new[] { 307, 308 })
+                    data.Add(call, status);
+            return data;
+        }
+    }
+
+    /// <remarks>
+    /// The fake replaces the production handler, so this checks what the API does with the answer. That the production
+    /// handler doesn't follow it is checked by <c>CardActionSetupTests</c> in the unit tests.
+    /// </remarks>
+    [Theory]
+    [Trait("AC", "DS-10")]
+    [MemberData(nameof(Redirects))]
+    public async Task Returns_502_when_a_downstream_service_redirects_and_sends_nothing_elsewhere(string call, int status)
+    {
+        var factory = _factory;
+        Func<HttpRequestMessage, bool> which = call switch { "tokenise" => IsTokenise, "card read" => IsRead, _ => IsChange };
+        factory.Downstream.Respond = For(which, _ => new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Headers = { Location = new Uri("/elsewhere", UriKind.Relative) },
+        });
+
+        await SendAsync(factory, HttpStatusCode.BadGateway, "DownstreamError");
+
+        // Not retried, nothing after it was made, and nothing went to the address the answer named.
+        var sent = factory.Downstream.Requests;
+        Assert.Equal(call switch { "tokenise" => 1, "card read" => 2, _ => 3 }, sent.Count);
+        Assert.DoesNotContain(sent, r => r.Path.StartsWith("/elsewhere"));
+    }
+
     // ---- OPS-03 to OPS-05, DS-06: what the card platform says about a change ----
 
     public static TheoryData<string, int, string, string> RefusalsThePlatformMakes => new()
